@@ -146,3 +146,8 @@ tr.click:hover td { background: rgba(56, 232, 255, 0.05); }
 .chips { display: flex; gap: 8px; flex-wrap: wrap; }
 .chip { font-family: var(--mono); font-size: 12px; padding: 6px 10px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); color: var(--text-2); }
 .chip b { color: var(--text); font-weight: 500; }
+.drawer .formula { white-space: pre-line; }
+
+.lang { -webkit-app-region: no-drag; display: flex; gap: 4px; padding: 4px; margin-bottom: 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); width: fit-content; }
+.lang span { font-family: var(--mono); font-size: 12px; padding: 4px 10px; border-radius: 7px; cursor: pointer; color: var(--text-3); }
+.lang span.on { background: rgba(56, 232, 255, 0.14); color: var(--cyan); }

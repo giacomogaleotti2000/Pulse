@@ -180,6 +180,25 @@ export const DOCS: Record<string, MetricDoc> = {
     computed: ["Garmin's daily resting HR. Phase 3 adds baseline deviation flags."],
     confidence: "Good day-to-day reliability when the watch is worn every night.",
   },
+  race: {
+    id: "race",
+    name: "Race predictions",
+    short: "Your 5K, 10K, half and marathon times from Pulse's own model.",
+    represents:
+      "The finish time your current physiology supports on a flat course in good conditions, if you pace evenly and fuel well. It's a fitness readout, not a promise: training state, taper, weather and pacing decide the day.",
+    computed: [
+      "Two independent models are combined.",
+      "Performance model (CS/D′). Up to ~30 min, v = CS + D′/t. Beyond that, speed falls below CS log-linearly: v = CS × (1 − E × ln(t / 30 min)) + D′/t. E, the endurance coefficient, is personalised from the median decoupling of your long runs (≥ 90 min, last 90 days): 0% gives E ≈ 0.045, 5% gives ≈ 0.060. Each distance is solved by iteration, t = distance / v(t).",
+      "Physiological model (HR). Trained runners race at a typical average fraction of max HR: 5K ~95.5%, 10K ~92.5%, half ~89.5%, marathon ~85.5%. That HR is converted to pace through your own HR-speed relation from steady segments. For the half and marathon, it's corrected for cardiac drift, using half of your typical long-run HR drift.",
+      "Pulse blend: the performance model only knows the maximal efforts you've actually run. When the longest valid all-out effort is under 15 min, it weighs 25% (otherwise 50%) and the physiological model the rest.",
+      "The band spans both models' bands (CS 95% band with E ± 0.012; race HR fractions ± ~1.5% of max).",
+    ],
+    formula: "Performance: t ≤ 30′: v = CS + D′/t;  t > 30′: v = CS·(1 − E·ln(t/1800)) + D′/t\nPhysiological: v = (f·HRmax / (1 + drift/2) − a) / b,  from HR = a + b·GAP",
+    confidence:
+      "The two models disagree most when CS lacks a recent all-out 15–20 min effort, which is the case for you now: performance says 3:21, physiology says 3:03 for the marathon. A 10K tune-up race would reconcile them and narrow the band.",
+    garmin: "Shown next to Garmin's race predictor when available.",
+    refs: ["Jones & Vanhatalo 2017, Sports Med", "Smyth & Muniz 2016, MSSE", "Péronnet & Thibault 1989, J Appl Physiol"],
+  },
   load: {
     id: "load",
     name: "Training load",

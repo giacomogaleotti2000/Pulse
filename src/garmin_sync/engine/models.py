@@ -205,3 +205,76 @@ def pace_str(mps: float | None) -> str:
 
 def detail(d: dict) -> str:
     return json.dumps({k: v for k, v in d.items() if k not in ("boots",)}, default=float)
+
+
+# ---------------------------------------------------------------- race predictions
+
+RACES = {"5k": 5000.0, "10k": 10000.0, "half": 21097.5, "marathon": 42195.0}
+T_CS = 1800.0  # beyond ~30 min, pace falls below CS (CS is sustainable ~30-40 min)
+
+
+def endurance_coeff(rf: pd.DataFrame, as_of: date) -> tuple[float, float, float, int]:
+    """Endurance (fatigue) coefficient E, personalised by durability.
+
+    Base E = 0.055 per ln-unit of time beyond 30 min, which puts the marathon at
+    ~90% of CS, the middle of the 85-93% range reported for trained runners. Low
+    decoupling on recent long runs (>= 90 min) lowers E (better durability); high
+    decoupling raises it. Returns (E, E_low, E_high, n_runs).
+    """
+    w = rf[(rf["date"] > (as_of - timedelta(days=90)).isoformat()) & (rf["date"] <= as_of.isoformat())]
+    w = w.dropna(subset=["decoupling_pct"])
+    w = w[(w["dec_dur_s"] >= 5400) & (w["gap_cv"] < 0.12)]
+    e = 0.055
+    if len(w) >= 2:
+        dec = float(w["decoupling_pct"].clip(-2, 12).median())
+        e = float(np.clip(0.045 + 0.003 * dec, 0.040, 0.075))  # 0% -> 0.045, 5% -> 0.060
+    return e, max(0.035, e - 0.012), e + 0.012, len(w)
+
+
+def speed_for_duration(t: float, cs: float, dprime: float, e: float) -> float:
+    if t <= T_CS:
+        return cs + dprime / t
+    # severe-domain part has faded; speed decays log-linearly below CS
+    return cs * (1 - e * np.log(t / T_CS)) + dprime / t
+
+
+def race_time(dist: float, cs: float, dprime: float, e: float) -> float:
+    """Solve dist = v(t) * t for t by fixed-point iteration."""
+    t = dist / cs
+    for _ in range(60):
+        t = dist / speed_for_duration(t, cs, dprime, e)
+    return float(t)
+
+
+def race_predictions(cs: dict, rf: pd.DataFrame, as_of: date) -> dict:
+    e, e_lo, e_hi, n = endurance_coeff(rf, as_of)
+    out = {}
+    for name, dist in RACES.items():
+        mid = race_time(dist, cs["cs"], cs["dprime"], e)
+        fast = race_time(dist, cs["cs_hi"], cs["dprime"], e_lo)
+        slow = race_time(dist, cs["cs_lo"], cs["dprime"], e_hi)
+        out[name] = {"t": mid, "lo": fast, "hi": slow}
+    out["_e"] = {"e": e, "n": n}
+    return out
+
+
+# Average race HR as a fraction of max HR for trained runners (race-HR literature;
+# e.g. 5K ~95-97%, 10K ~92-94%, half ~88-91%, marathon ~84-88%).
+RACE_HR_FRAC = {"5k": (0.955, 0.94, 0.97), "10k": (0.925, 0.91, 0.94), "half": (0.895, 0.88, 0.91), "marathon": (0.855, 0.84, 0.875)}
+
+
+def race_predictions_hr(hrfit: dict, max_hr: float, rf: pd.DataFrame, as_of: date) -> dict:
+    """Physiological model: race-specific HR fraction of max HR, mapped to pace via the
+    personal HR-speed relation. For the half and marathon, the HR-speed relation (fresh
+    segments) is corrected for cardiac drift: at even pace, average race HR sits about half
+    of your typical long-run drift above the fresh value."""
+    w = rf[(rf["date"] > (as_of - timedelta(days=90)).isoformat()) & (rf["date"] <= as_of.isoformat()) & (rf["dec_dur_s"] >= 5400)]
+    drift = float(w["hr_drift_pct"].clip(0, 15).median()) if len(w) >= 2 else 5.0
+    out = {}
+    for name, dist in RACES.items():
+        frac, flo, fhi = RACE_HR_FRAC[name]
+        corr = 1 + (drift / 100) / 2 if name in ("half", "marathon") else 1.0
+        t = {k: dist / speed_at(hrfit, f * max_hr / corr)[0] for k, f in (("t", frac), ("lo", fhi), ("hi", flo))}
+        out[name] = t
+    out["_drift"] = drift
+    return out

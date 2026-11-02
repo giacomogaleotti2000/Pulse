@@ -1,7 +1,11 @@
 import "./style.css";
 import { call, canSync, onEvent } from "./api";
 import { band, C, chart, disposeAll, glowLine, ZONE_COLORS } from "./charts";
-import { DOCS } from "./metrics";
+import { getLang, setLang, t, translateDom } from "./i18n";
+import { DOCS, type MetricDoc } from "./metrics";
+import { DOCS_IT } from "./metrics_it";
+
+const doc = (id: string): MetricDoc | undefined => (DOCS[id] ? (getLang() === "it" ? ({ ...DOCS[id], ...DOCS_IT[id] } as MetricDoc) : DOCS[id]) : undefined);
 
 const RACE = new Date("2026-11-27T09:00:00");
 type Row = Record<string, any>;
@@ -45,7 +49,8 @@ document.querySelector("#app")!.innerHTML = `
     <div class="brand"><span class="dot"></span>PULSE</div>
     ${PAGES.map(([id, label]) => `<div class="nav" data-page="${id}"><svg viewBox="0 0 24 24">${ICONS[id]}</svg>${label}</div>`).join("")}
     <div class="spacer"></div>
-    <div class="race"><div class="label">Marathon</div><div class="days">${daysLeft()} days</div><div class="date">27 Nov 2026</div></div>
+    <div class="lang"><span data-lang="en" class="${getLang() === "en" ? "on" : ""}">EN</span><span data-lang="it" class="${getLang() === "it" ? "on" : ""}">IT</span></div>
+    <div class="race"><div class="label">${t("Marathon")}</div><div class="days">${daysLeft()} ${t("days")}</div><div class="date">${RACE.toLocaleDateString(getLang() === "it" ? "it-IT" : "en-GB", { day: "numeric", month: "short", year: "numeric" })}</div></div>
   </aside>
   <main class="main" id="main"></main>
   <div class="drawer-bg" id="drawer-bg"></div>
@@ -53,6 +58,8 @@ document.querySelector("#app")!.innerHTML = `
   <div class="console" id="console"></div>`;
 
 document.querySelectorAll<HTMLElement>(".nav").forEach((n) => n.addEventListener("click", () => go(n.dataset.page!)));
+document.querySelectorAll<HTMLElement>("[data-lang]").forEach((b) => b.addEventListener("click", () => { setLang(b.dataset.lang as "en" | "it"); location.reload(); }));
+translateDom(document.querySelector(".side") as HTMLElement);
 $("#drawer-bg")!.addEventListener("click", closeDrawer);
 document.addEventListener("keydown", (e) => e.key === "Escape" && closeDrawer());
 
@@ -60,22 +67,22 @@ document.addEventListener("keydown", (e) => e.key === "Escape" && closeDrawer())
 let latest: Record<string, Row> = {};
 
 function info(id: string) {
-  return `<span class="info" data-info="${id}" title="What is this and how is it computed?">i</span>`;
+  return `<span class="info" data-info="${id}" title="${t("What is this and how is it computed?")}">i</span>`;
 }
 
 function openDrawer(id: string, now?: string) {
-  const d = DOCS[id];
+  const d = doc(id);
   if (!d) return;
   $("#drawer")!.innerHTML = `
-    <button class="btn ghost close" id="drawer-close">Close</button>
+    <button class="btn ghost close" id="drawer-close">${t("Close")}</button>
     <h2>${d.name}</h2><div class="short">${d.short}</div>
-    ${now ? `<h4>Your current value</h4><div class="now">${now}</div>` : ""}
-    <h4>What it represents</h4><p>${d.represents}</p>
-    <h4>How Pulse computes it</h4><ol>${d.computed.map((c) => `<li>${c}</li>`).join("")}</ol>
-    ${d.formula ? `<h4>Formula</h4><div class="formula">${d.formula}</div>` : ""}
-    <h4>Confidence</h4><p>${d.confidence}</p>
-    ${d.garmin ? `<h4>Versus Garmin</h4><p>${d.garmin}</p>` : ""}
-    ${d.refs ? `<h4>References</h4><p>${d.refs.join(" · ")}</p>` : ""}`;
+    ${now ? `<h4>${t("Your current value")}</h4><div class="now">${now}</div>` : ""}
+    <h4>${t("What it represents")}</h4><p>${d.represents}</p>
+    <h4>${t("How Pulse computes it")}</h4><ol>${d.computed.map((c) => `<li>${c}</li>`).join("")}</ol>
+    ${d.formula ? `<h4>${t("Formula")}</h4><div class="formula">${d.formula}</div>` : ""}
+    <h4>${t("Confidence")}</h4><p>${d.confidence}</p>
+    ${d.garmin ? `<h4>${t("Versus Garmin")}</h4><p>${d.garmin}</p>` : ""}
+    ${d.refs ? `<h4>${t("References")}</h4><p>${d.refs.join(" · ")}</p>` : ""}`;
   $("#drawer")!.classList.add("open");
   $("#drawer-bg")!.classList.add("open");
   $("#drawer-close")!.addEventListener("click", closeDrawer);
@@ -101,6 +108,7 @@ function nowText(id: string): string | undefined {
     hrvt: [line("hrvt1_hr", (v) => num(v) + " bpm"), line("hrvt2_hr", (v) => num(v) + " bpm")].filter(Boolean).join("\n\n") || "No beat-to-beat data yet.",
     pace145: line("speed_at_145", (v) => pace(v) + " /km"),
     ef: line("ef_28d", (v) => (v * 60).toFixed(2) + " m/min per bpm"),
+    race: ["5k", "10k", "half", "marathon"].map((k) => [line(`pred_${k}_s`, (v) => hms(v)), line(`pred_cs_${k}_s`, (v) => hms(v)), line(`pred_hr_${k}_s`, (v) => hms(v))].join("\n")).join("\n\n"),
   };
   const t = map[id];
   return t ? t.replace(/\n/g, "<br>") : undefined;
@@ -116,7 +124,7 @@ async function runSync() {
   if (syncing || !canSync()) return;
   syncing = true;
   const btn = $("#sync-btn") as HTMLButtonElement | null;
-  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span>Syncing…'; }
+  if (btn) { btn.disabled = true; btn.innerHTML = `<span class="spin"></span>${t("Syncing…")}`; }
   const con = $("#console")!;
   con.textContent = "";
   con.classList.add("open");
@@ -138,10 +146,10 @@ onEvent("sync-log", (line: string) => {
 });
 
 function header(title: string, sub: string, lastSync?: number) {
-  const when = lastSync ? new Date(lastSync * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
+  const when = lastSync ? new Date(lastSync * 1000).toLocaleString(getLang() === "it" ? "it-IT" : "en-GB", { dateStyle: "medium", timeStyle: "short" }) : "";
   return `<div class="top"><div><h1>${title}</h1><div class="sub">${sub}</div></div>
-    <div class="actions">${when ? `<span class="sync-meta">data ${when}</span>` : ""}
-    ${canSync() ? `<button class="btn" id="sync-btn">${syncing ? '<span class="spin"></span>Syncing…' : "Update data"}</button>` : ""}</div></div>`;
+    <div class="actions">${when ? `<span class="sync-meta">${t("data")} ${when}</span>` : ""}
+    ${canSync() ? `<button class="btn" id="sync-btn">${syncing ? `<span class="spin"></span>${t("Syncing…")}` : t("Update data")}</button>` : ""}</div></div>`;
 }
 
 // ---------------------------------------------------------------- router
@@ -161,6 +169,7 @@ async function go(page: string, arg?: any) {
     main.innerHTML = `<div class="empty">Could not load data: ${e}</div>`;
   }
   $("#sync-btn")?.addEventListener("click", runSync);
+  translateDom(main);
   bindInfo(main);
 }
 
@@ -185,7 +194,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
     const lastHrv = dly.find((d) => d.hrv_last_night != null);
     const lastRhr = dly.find((d) => d.resting_hr != null);
     const vo2 = dly.find((d) => d.vo2max_run != null);
-    el.innerHTML = `${header("Overview", `${daysLeft()} days to the marathon · everything below is computed by Pulse unless marked Garmin`, ov.last_sync_epoch)}
+    el.innerHTML = `${header("Overview", `${daysLeft()} ${t("days to the marathon · everything below is computed by Pulse unless marked Garmin")}`, ov.last_sync_epoch)}
       <div class="grid g-5">
         ${kpi("Critical speed", pace(L("cs_mps")), "/km", latest.cs_mps ? `band ${pace(latest.cs_mps.lo)}–${pace(latest.cs_mps.hi)}` : "", "cs", true)}
         ${kpi("LT2 heart rate", num(L("lt2_hr")), "bpm", `Garmin LTHR ${num(L("garmin_lthr"))}`, "lt2_hr", false, L("lt2_hr") && L("garmin_lthr") ? `${L("lt2_hr") - L("garmin_lthr") > 0 ? "+" : ""}${num(L("lt2_hr") - L("garmin_lthr"))} vs Garmin` : undefined)}
@@ -199,6 +208,13 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
         ${kpi("VO2max (Garmin)", num(vo2?.vo2max_run, 1), "", vo2?.date ?? "no data yet")}
         ${kpi("Efficiency (28d)", latest.ef_28d ? (latest.ef_28d.value * 60).toFixed(2) : "–", "m/min/bpm", "median of steady runs", "ef")}
       </div>
+      <div class="section-title">Race predictions ${info("race")}</div>
+      <div class="grid g-4">${[["5k", "5K", 5000], ["10k", "10K", 10000], ["half", "Half marathon", 21097.5], ["marathon", "Marathon", 42195]].map(([k, label, dist]) => {
+        const r = latest[`pred_${k}_s`], a = latest[`pred_cs_${k}_s`], b = latest[`pred_hr_${k}_s`];
+        const g = (ov.garmin_preds as Row[]).find((x) => x.metric === `race_pred_${k}_s`);
+        const meta = r ? `${paceS(r.value / (Number(dist) / 1000))} /km · ${hms(r.lo)}–${hms(r.hi)}<br>${t("performance")} ${hms(a?.value)} · ${t("physiological")} ${hms(b?.value)}` : "";
+        return kpi(t(String(label)), hms(r?.value), "", meta, "race", k === "marathon", g ? `Garmin ${hms(g.value)}` : undefined);
+      }).join("")}</div>
       <div class="section-title">Training</div>
       <div class="grid g-21">
         <div class="card"><h3>Weekly running volume ${info("load")}</h3><div class="chart" id="c-weekly"></div></div>
@@ -259,13 +275,13 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
       const b = bandOf(s);
       chart($(id), {
         tooltip: { trigger: "axis", valueFormatter: (v: number) => (v == null ? "–" : opts.fmt ? opts.fmt(v) : v.toFixed(1)) },
-        legend: { top: 0, right: 0, data: ["Pulse", ...(opts.ref ? [opts.refName!] : [])] },
+        legend: { top: 0, right: 0, data: [t("Pulse"), ...(opts.ref ? [opts.refName!] : [])] },
         grid: { top: 36 },
         xAxis: { type: "time" },
         yAxis: { type: "value", scale: true, inverse: !!opts.inverse, axisLabel: opts.fmt ? { formatter: opts.fmt } : undefined },
         series: [
           ...band("band", b.lo, b.hi, color),
-          glowLine("Pulse", s.map((p) => [p.d, p.v]), color),
+          glowLine(t("Pulse"), s.map((p) => [p.d, p.v]), color),
           ...(opts.ref ? [glowLine(opts.refName!, opts.ref.map((p) => [p.d, p.v]), C.amber, false, { lineStyle: { width: 1.5, type: "dashed", color: C.amber } })] : []),
         ],
       });
@@ -333,7 +349,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
 
   async activities(el) {
     const acts = await call<Row[]>("activities");
-    el.innerHTML = `${header("Activities", `${acts.length} activities · click a row for streams, laps and model features`)}
+    el.innerHTML = `${header("Activities", `${acts.length} ${t("activities · click a row for streams, laps and model features")}`)}
       <div class="card"><div class="table-wrap" style="max-height:calc(100vh - 200px)"><table><thead><tr><th>Date</th><th>Name</th><th>Type</th><th class="num">km</th><th class="num">Time</th><th class="num">Pace</th><th class="num">HR</th><th class="num">Load</th><th class="num">TE</th><th class="num">RPE</th><th class="num">Decoupling</th></tr></thead>
       <tbody>${acts.map((a) => `<tr class="click" data-act="${a.activity_id}"><td>${a.date}</td><td>${a.name ?? ""}</td><td style="color:var(--text-3)">${(a.type ?? "").replace("_", " ")}</td><td class="num">${km(a.distance_m)}</td><td class="num">${hms(a.moving_s)}</td><td class="num">${a.type?.includes("run") ? paceS(a.avg_pace_s_per_km) : "–"}</td><td class="num">${num(a.avg_hr)}</td><td class="num">${num(a.training_load)}</td><td class="num">${num(a.aerobic_te, 1)}</td><td class="num">${a.rpe ? num(a.rpe / 10) : "–"}</td><td class="num">${decoFlag(a.decoupling_pct)}</td></tr>`).join("")}</tbody></table></div></div>`;
     el.querySelectorAll<HTMLElement>("[data-act]").forEach((tr) => tr.addEventListener("click", () => go("activity", Number(tr.dataset.act))));
@@ -382,9 +398,9 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
       xAxis: [{ ...axisX, gridIndex: 0, axisLabel: { show: false } }, { ...axisX, gridIndex: 1, axisLabel: { show: false } }, { ...axisX, gridIndex: 2 }],
       yAxis: [{ gridIndex: 0, inverse: true, min: pMin, max: pMax, axisLabel: { formatter: minLabel } }, { gridIndex: 1, scale: true }, { gridIndex: 2, scale: true }],
       series: [
-        glowLine("Pace", x.map((v, i) => [v, pz[i]]), C.cyan, false, { xAxisIndex: 0, yAxisIndex: 0, smooth: false, tooltip: { valueFormatter: (v: number) => minLabel(v) } }),
+        glowLine(t("Pace"), x.map((v, i) => [v, pz[i]]), C.cyan, false, { xAxisIndex: 0, yAxisIndex: 0, smooth: false, tooltip: { valueFormatter: (v: number) => minLabel(v) } }),
         glowLine("HR", x.map((v, i) => [v, s[i].hr]), C.coral, false, { xAxisIndex: 1, yAxisIndex: 1, smooth: false }),
-        glowLine("Elevation", x.map((v, i) => [v, s[i].altitude_m]), C.violet, true, { xAxisIndex: 2, yAxisIndex: 2 }),
+        glowLine(t("Elevation"), x.map((v, i) => [v, s[i].altitude_m]), C.violet, true, { xAxisIndex: 2, yAxisIndex: 2 }),
       ],
     });
     const gps = s.filter((p) => p.lat != null);
@@ -411,8 +427,8 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
       xAxis: [{ ...axisX, gridIndex: 0, axisLabel: { show: false } }, { ...axisX, gridIndex: 1 }],
       yAxis: [{ gridIndex: 0, scale: true }, { gridIndex: 1, scale: true }],
       series: [
-        glowLine("Cadence", x.map((v, i) => [v, s[i].cadence_spm]), C.green, false, { xAxisIndex: 0, yAxisIndex: 0, smooth: false }),
-        glowLine("Power", x.map((v, i) => [v, s[i].power_w]), C.amber, false, { xAxisIndex: 1, yAxisIndex: 1, smooth: false }),
+        glowLine(t("Cadence"), x.map((v, i) => [v, s[i].cadence_spm]), C.green, false, { xAxisIndex: 0, yAxisIndex: 0, smooth: false }),
+        glowLine(t("Power"), x.map((v, i) => [v, s[i].power_w]), C.amber, false, { xAxisIndex: 1, yAxisIndex: 1, smooth: false }),
       ],
     });
     if (d.dfa.length) {
@@ -441,24 +457,24 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
     const dd = dly.map((d) => d.date);
     const xs = { type: "category", data: dd, axisLabel: { formatter: (v: string) => v.slice(5) } };
     chart($("#c-hrv"), {
-      tooltip: { trigger: "axis" }, legend: { top: 0, right: 0, data: ["Last night", "7-day"] }, grid: { top: 36 }, xAxis: xs, yAxis: { type: "value", scale: true },
+      tooltip: { trigger: "axis" }, legend: { top: 0, right: 0, data: [t("Last night"), t("7-day")] }, grid: { top: 36 }, xAxis: xs, yAxis: { type: "value", scale: true },
       series: [
         { type: "line", data: dly.map((d) => d.hrv_baseline_low), stack: "b", symbol: "none", lineStyle: { opacity: 0 }, tooltip: { show: false } },
         { type: "line", data: dly.map((d) => (d.hrv_baseline_high != null && d.hrv_baseline_low != null ? d.hrv_baseline_high - d.hrv_baseline_low : null)), stack: "b", symbol: "none", lineStyle: { opacity: 0 }, areaStyle: { color: "rgba(74,222,128,0.10)" }, tooltip: { show: false } },
-        { name: "Last night", type: "scatter", symbolSize: 5, data: dly.map((d) => d.hrv_last_night), itemStyle: { color: C.cyan } },
-        glowLine("7-day", dly.map((d) => d.hrv_weekly_avg), C.violet),
+        { name: t("Last night"), type: "scatter", symbolSize: 5, data: dly.map((d) => d.hrv_last_night), itemStyle: { color: C.cyan } },
+        glowLine(t("7-day"), dly.map((d) => d.hrv_weekly_avg), C.violet),
       ],
     });
     chart($("#c-rhr"), { tooltip: { trigger: "axis" }, xAxis: xs, yAxis: { type: "value", scale: true }, series: [glowLine("RHR", dly.map((d) => d.resting_hr), C.coral, true)] });
     chart($("#c-sleep"), {
       tooltip: { trigger: "axis", valueFormatter: (v: number) => `${v?.toFixed(1)} h` }, legend: { top: 0, right: 0 }, grid: { top: 36 }, xAxis: xs, yAxis: { type: "value" },
       series: [["Deep", "sleep_deep_s", "#4b6fa8"], ["Light", "sleep_light_s", C.cyan], ["REM", "sleep_rem_s", C.violet], ["Awake", "sleep_awake_s", C.amber]].map(([n, k, c]) => ({
-        name: n, type: "bar", stack: "s", barMaxWidth: 8, data: dly.map((d) => (d[k] != null ? d[k] / 3600 : null)), itemStyle: { color: c } })),
+        name: t(n), type: "bar", stack: "s", barMaxWidth: 8, data: dly.map((d) => (d[k] != null ? d[k] / 3600 : null)), itemStyle: { color: c } })),
     });
     chart($("#c-score"), { tooltip: { trigger: "axis" }, legend: { top: 0, right: 0 }, grid: { top: 36 }, xAxis: xs, yAxis: { type: "value", min: 0, max: 100 },
-      series: [glowLine("Sleep score", dly.map((d) => d.sleep_score), C.cyan), glowLine("Body battery peak", dly.map((d) => d.bb_high), C.green)] });
-    chart($("#c-stress"), { tooltip: { trigger: "axis" }, xAxis: xs, yAxis: { type: "value", scale: true }, series: [glowLine("Stress", dly.map((d) => d.stress_avg), C.amber, true)] });
-    chart($("#c-ready"), { tooltip: { trigger: "axis" }, xAxis: xs, yAxis: { type: "value", min: 0, max: 100 }, series: [glowLine("Readiness", dly.map((d) => d.readiness_score), C.violet, true)] });
+      series: [glowLine(t("Sleep score"), dly.map((d) => d.sleep_score), C.cyan), glowLine(t("Body battery peak"), dly.map((d) => d.bb_high), C.green)] });
+    chart($("#c-stress"), { tooltip: { trigger: "axis" }, xAxis: xs, yAxis: { type: "value", scale: true }, series: [glowLine(t("Stress"), dly.map((d) => d.stress_avg), C.amber, true)] });
+    chart($("#c-ready"), { tooltip: { trigger: "axis" }, xAxis: xs, yAxis: { type: "value", min: 0, max: 100 }, series: [glowLine(t("Readiness"), dly.map((d) => d.readiness_score), C.violet, true)] });
   },
 
   async lab(el, est) {
@@ -479,9 +495,9 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
       xAxis: { type: "log", min: 5, max: 12000, axisLabel: { formatter: fmtDur } },
       yAxis: { type: "value", inverse: true, scale: true, axisLabel: { formatter: minLabel } },
       series: [
-        glowLine("Last 90 days", mm.map((r) => [r.duration_s, minkm(r.recent)]), C.cyan, false, { showSymbol: true, symbolSize: 5 }),
-        glowLine("Previous 9 months", mm.map((r) => [r.duration_s, minkm(r.prior)]), C.violet, false, { lineStyle: { width: 1.5, color: C.violet, opacity: 0.7 } }),
-        glowLine("CS model: v = CS + D′/t", model, C.amber, false, { lineStyle: { width: 1.5, type: "dashed", color: C.amber } }),
+        glowLine(t("Last 90 days"), mm.map((r) => [r.duration_s, minkm(r.recent)]), C.cyan, false, { showSymbol: true, symbolSize: 5 }),
+        glowLine(t("Previous 9 months"), mm.map((r) => [r.duration_s, minkm(r.prior)]), C.violet, false, { lineStyle: { width: 1.5, color: C.violet, opacity: 0.7 } }),
+        glowLine(t("CS model: v = CS + D′/t"), model, C.amber, false, { lineStyle: { width: 1.5, type: "dashed", color: C.amber } }),
       ],
     });
     const steady = rf.filter((r) => r.ef && r.gap_cv < 0.1 && r.dur_s > 1800);
@@ -495,7 +511,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
 
   async methods(el) {
     el.innerHTML = `${header("Methods", "What every number represents and exactly how Pulse computes it")}
-      <div class="methods">${Object.values(DOCS).map((d) => `<div class="card" data-info="${d.id}"><h3>${d.name}</h3><p>${d.short}</p></div>`).join("")}</div>`;
+      <div class="methods">${Object.keys(DOCS).map((id) => doc(id)!).map((d) => `<div class="card" data-info="${d.id}"><h3>${d.name}</h3><p>${d.short}</p></div>`).join("")}</div>`;
   },
 };
 

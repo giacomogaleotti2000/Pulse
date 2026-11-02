@@ -79,6 +79,8 @@ fn overview() -> Result<Value, String> {
              FROM activities a LEFT JOIN run_features f USING(activity_id)
              WHERE a.type IN {RUN_TYPES} ORDER BY a.start_local DESC LIMIT 12"), &[])?,
         "daily_recent": rows("SELECT * FROM daily ORDER BY date DESC LIMIT 60", &[])?,
+        "garmin_preds": rows("SELECT metric, value, date FROM metrics WHERE metric LIKE 'race_pred_%'
+                              AND date = (SELECT max(date) FROM metrics WHERE metric LIKE 'race_pred_%')", &[])?,
     }))
 }
 

@@ -452,6 +452,11 @@ def build_metrics(con: sqlite3.Connection) -> int:
                 for k, m in RACE_KEYS.items():
                     if d.get(k):
                         rows.append((day, m, _num(d[k]), None))
+    latest = _load(RAW / "profile" / "race_predictions_latest.json")
+    if isinstance(latest, dict) and latest.get("calendarDate"):
+        for k, m in RACE_KEYS.items():
+            if latest.get(k):
+                rows.append((latest["calendarDate"][:10], m, _num(latest[k]), None))
     for f in sorted((root / "endurance_score").glob("*.json")) if root.exists() else []:
         if f.name.endswith(".error.json"):
             continue

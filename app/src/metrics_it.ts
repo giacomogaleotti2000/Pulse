@@ -1,0 +1,171 @@
+// Italian translations of the metric explanations (same ids and structure as metrics.ts).
+import type { MetricDoc } from "./metrics";
+
+export const DOCS_IT: Record<string, Partial<MetricDoc>> = {
+  cs: {
+    name: "Velocità critica (CS)",
+    short: "La tua soglia superiore (≈ LT2 / MLSS) espressa come passo.",
+    represents:
+      "Il confine tra il dominio di intensità pesante e quello severo. Sotto la CS il consumo di ossigeno e il lattato raggiungono uno stato stazionario; sopra continuano a salire fino all'esaurimento. È il miglior indicatore da campo del massimo stato stazionario del lattato. Un runner allenato la sostiene per circa 30–50 minuti a tutta.",
+    computed: [
+      "Il flusso FIT a 1 Hz di ogni corsa viene convertito in velocità corretta per la pendenza (GAP) con il modello di costo energetico di Minetti, così le salite non falsano lo sforzo.",
+      "Per ogni corsa si trova la miglior media mobile della GAP su 3, 4, 5, 7, 10, 12, 15 e 20 minuti (la curva dei migliori sforzi).",
+      "Contano solo gli sforzi massimali: FC media ≥ 88% della tua FC max (85% per 3–5 min). Ripetute controllate porterebbero la CS verso il basso.",
+      "Negli ultimi 90 giorni (estesi a 120 e poi 180 se ci sono meno di 4 durate valide), il miglior sforzo valido per ogni durata forma l'inviluppo.",
+      "Si adatta una retta sui punti (tempo, distanza) dell'inviluppo: la pendenza è la CS, l'intercetta è D′.",
+    ],
+    formula: "distanza = CS × t + D′",
+    confidence: "Banda al 95% dall'errore standard della pendenza. Più affidabile quando l'inviluppo include uno sforzo duro di 15–20 minuti (una gara o un test).",
+    garmin: "Garmin non riporta la CS. Il suo 'passo alla soglia del lattato' riguarda la stessa fisiologia.",
+  },
+  dprime: {
+    name: "D′ (D-primo)",
+    short: "La distanza che puoi percorrere sopra la CS prima dell'esaurimento.",
+    represents:
+      "Una riserva finita, come una batteria, disponibile solo sopra la velocità critica. Le gare brevi la consumano; una maratona ben gestita la tocca appena. Cambi di ritmo ripetuti sopra la CS la svuotano e si ricarica lentamente sotto la CS.",
+    computed: ["Intercetta della stessa retta distanza-tempo usata per la CS."],
+    confidence: "Sensibile agli sforzi più brevi dell'inviluppo (3–5 min). Valori tipici per runner allenati: 100–300 m.",
+  },
+  cp: {
+    name: "Potenza critica (CP) e W′",
+    short: "Il modello CS applicato alla potenza di corsa anziché al passo.",
+    represents:
+      "Lo stesso confine pesante/severo espresso in watt, indipendente da terreno e vento secondo l'algoritmo di potenza dell'orologio. W′ è la riserva di lavoro sopra la CP, in joule.",
+    computed: ["Potenza media massima su 3–20 min, solo sforzi massimali, adattata con lavoro = CP × t + W′."],
+    formula: "lavoro = CP × t + W′",
+    confidence: "Dipende dalla coerenza della stima di potenza di corsa di Garmin.",
+    garmin: "Confrontata con la FTP di corsa Garmin, letta dai tuoi file FIT.",
+  },
+  lt2_hr: {
+    name: "FC alla LT2",
+    short: "La frequenza cardiaca alla tua soglia superiore.",
+    represents: "La FC che vedi correndo alla velocità critica. Utile per guidare le sedute a soglia quando il passo non è affidabile (salite, vento, fatica).",
+    computed: [
+      "In ogni corsa si individuano segmenti costanti: finestre di almeno 4 minuti in cui la GAP varia meno del 4%, esclusi i primi 10 minuti, con la FC presa dalla seconda metà di ogni finestra per limitare il ritardo.",
+      "La FC alla LT2 è la mediana della FC nei segmenti costanti corsi al 95–103% della CS attuale, in piano (|pendenza| < 4%), negli ultimi 120 giorni.",
+      "Una seconda stima (lt2_hr_fit) estrapola alla CS una regressione lineare robusta FC-GAP, come verifica incrociata.",
+    ],
+    confidence: "Banda bootstrap al 95% sui segmenti. Caldo, disidratazione e fatica alzano la FC a parità di passo: aspettati ±3–5 bpm da un giorno all'altro.",
+    garmin: "Confrontata con la LTHR memorizzata nell'orologio (FIT time_in_zone).",
+  },
+  lt1: {
+    name: "LT1 / soglia aerobica",
+    short: "Il punto in cui il lattato inizia a salire sopra i valori basali.",
+    represents:
+      "Il primo cambio di marcia. Sotto la LT1 sei quasi puramente aerobico, l'ossidazione dei grassi è alta e il recupero rapido. Il passo maratona di solito sta poco sopra, e la maggior parte del volume facile dovrebbe stare sotto.",
+    computed: [
+      "Metodo della deriva (Friel / Uphill Athlete): per ogni lungo costante (≥ 45 min, variazione GAP < 10%) si calcola il decoupling Pa:HR (efficienza prima metà vs seconda metà).",
+      "Il decoupling viene regredito sulla FC media delle corse degli ultimi 120 giorni. La LT1 è la FC alla quale il decoupling raggiunge il 5%.",
+      "Se l'incrocio cade oltre qualsiasi corsa fatta, si riporta solo un limite inferiore. Se cade sopra il 90% della CS, viene segnalato come misura di durabilità più che di LT1.",
+      "Quando sono disponibili i dati battito-battito, il metodo DFA-α1 (HRVT1) lo sostituisce.",
+    ],
+    confidence: "Per te ora bassa affidabilità: nessun lungo costante fino a ~150 bpm ha superato il 5% di decoupling, quindi LT1 ≥ ~150 bpm.",
+  },
+  hrvt: {
+    name: "Soglie HRV (DFA-α1)",
+    short: "LT1 e LT2 dalla variabilità della frequenza cardiaca durante la corsa.",
+    represents:
+      "La correlazione frattale degli intervalli battito-battito (DFA-α1) cala con l'aumentare dell'intensità. α1 ≈ 0,75 corrisponde alla prima soglia ventilatoria/del lattato, α1 ≈ 0,50 alla seconda. Validato rispetto ai test di laboratorio su scambi gassosi e lattato.",
+    computed: [
+      "Gli intervalli R-R della fascia cardio (serve 'Registra HRV' sull'orologio) vengono corretti dagli artefatti: i battiti oltre il 20% dalla mediana locale vengono sostituiti, e le finestre con più del 5% di artefatti scartate.",
+      "α1 si calcola su finestre di 2 minuti ogni 5 s: si integra la serie, la si detrenda in blocchi da 4 a 16 battiti e si prende la pendenza di log F(n) rispetto a log n.",
+      "Sugli ultimi 30 giorni si regredisce α1 sulla FC e sulla velocità GAP. HRVT1 è dove α1 = 0,75, HRVT2 dove α1 = 0,50.",
+    ],
+    formula: "α1 = pendenza di log F(n) vs log n,  n = 4…16 battiti",
+    confidence: "Richiede una fascia cardio (l'HRV da polso non è utilizzabile) e alcune corse che coprano diverse intensità.",
+  },
+  zones: {
+    name: "Zone personali",
+    short: "Zone di allenamento ancorate alle tue soglie, non alla % della FC max.",
+    represents:
+      "Cinque zone di intensità definite come frazioni della velocità critica e convertite in FC con la tua relazione FC-passo. Le zone ancorate alla fisiologia mettono ogni seduta nel dominio giusto; quelle in % della FC max possono sbagliare di un'intera zona.",
+    computed: [
+      "Z1 < 75% CS · Z2 75–85% · Z3 85–93% (medio / maratona) · Z4 93–102% (soglia) · Z5 > 102% (VO2 / severo).",
+      "I limiti di FC derivano dalla regressione robusta FC-GAP sui segmenti costanti (ultimi 60 giorni).",
+      "Quando la LT1 è identificata con affidabilità (75–90% della CS), sostituisce il confine Z2/Z3.",
+    ],
+    confidence: "Eredita l'incertezza della CS e della regressione FC. Ricalcolate dopo ogni sincronizzazione.",
+    garmin: "Garmin usa la % della FC max (sul tuo orologio limiti superiori 93/111/130/148/167 bpm).",
+  },
+  pace145: {
+    name: "Passo a 145 bpm",
+    short: "Andamento dell'efficienza aerobica a frequenza cardiaca fissa.",
+    represents: "Quanto corri veloce (corretto per la pendenza) a FC fissa. Se migliora, la forma aerobica sta crescendo, indipendentemente dalla stima VO2max di Garmin.",
+    computed: ["Ricavato dalla regressione lineare robusta FC-GAP sui segmenti costanti degli ultimi 60 giorni, ricalcolata ogni settimana."],
+    formula: "velocità = (145 − a) / b,  da FC = a + b × GAP",
+    confidence: "Banda bootstrap al 95%. Caldo e fatica spostano la FC: guarda la tendenza, non la singola settimana.",
+  },
+  ef: {
+    name: "Fattore di efficienza (EF)",
+    short: "Velocità corretta per la pendenza per battito cardiaco.",
+    represents: "Metri al minuto che ottieni per ogni bpm in una corsa costante. Un EF in crescita allo stesso sforzo indica una migliore economia aerobica.",
+    computed: ["Per corsa: GAP media del tempo in movimento ÷ FC media. La tendenza a 28 giorni usa la mediana delle corse costanti > 30 min."],
+    formula: "EF = GAP (m/min) / FC",
+    confidence: "Significativo solo per corse costanti. Le ripetute sono escluse da un filtro sulla variazione della GAP.",
+  },
+  decoupling: {
+    name: "Decoupling aerobico (Pa:HR)",
+    short: "Quanto cala l'efficienza dalla prima alla seconda metà.",
+    represents:
+      "La durabilità. Sotto il 5% in un lungo costante significa che lo sforzo è stato aerobico e ben assorbito. Valori più alti indicano deriva cardiaca, fatica, caldo o rifornimento insufficiente. È un segnale chiave di prontezza per la maratona.",
+    computed: ["Dopo 10 minuti di riscaldamento, EF della prima metà vs seconda metà della corsa."],
+    formula: "decoupling % = (EF₁ − EF₂) / EF₁ × 100",
+    confidence: "Valido per corse costanti; le progressioni mostrano decoupling basso perché il passo cresce.",
+  },
+  gap: {
+    name: "Passo corretto per la pendenza (GAP)",
+    short: "Il passo convertito nel suo equivalente in piano.",
+    represents: "Il passo che avresti tenuto in piano con lo stesso costo metabolico.",
+    computed: [
+      "L'altitudine viene smussata (15 s) e la pendenza calcolata su ±15 s di distanza.",
+      "La velocità viene scalata per il costo energetico di Minetti a quella pendenza rispetto al piano (3,6 J/kg/m).",
+    ],
+    confidence: "Il rumore dell'altimetro barometrico viene smussato; le pendenze sono limitate a ±30%.",
+  },
+  meanmax: {
+    name: "Curva dei migliori sforzi",
+    short: "Il tuo miglior passo corretto per la pendenza per ogni durata.",
+    represents:
+      "Il profilo passo-durata. La forma mostra i tuoi punti di forza: una curva piatta indica resistenza, una ripida velocità. Il modello CS si adatta sulla parte tra 3 e 20 minuti.",
+    computed: ["Miglior media mobile della GAP per durate da 5 s a 3 h in ogni corsa, poi il massimo per durata nel periodo."],
+    confidence: "Riflette solo ciò che hai davvero corso forte. I buchi nella curva indicano assenza di sforzi massimali a quella durata.",
+  },
+  hrv_night: {
+    name: "HRV notturna",
+    short: "Lo stato di recupero del sistema nervoso autonomo.",
+    represents:
+      "RMSSD medio notturno, valutato rispetto al tuo baseline personale e non a norme di popolazione. Un calo prolungato sotto la tua banda normale è un segnale precoce di fatica accumulata, malattia o stress.",
+    computed: ["HRV notturna Garmin, ultima notte e media a 7 giorni, con la banda del tuo baseline. La Fase 3 aggiunge il nostro baseline logaritmico a 60 giorni e gli z-score."],
+    confidence: "La singola notte è rumorosa; conta la tendenza a 7 giorni.",
+  },
+  rhr: {
+    name: "Frequenza cardiaca a riposo",
+    short: "La FC giornaliera stabile più bassa.",
+    represents: "Un aumento di 5+ bpm per diversi giorni rispetto al baseline segnala spesso fatica, malattia, caldo o sonno scarso.",
+    computed: ["FC a riposo giornaliera di Garmin. La Fase 3 aggiunge gli avvisi di scostamento dal baseline."],
+    confidence: "Buona affidabilità giorno per giorno se l'orologio viene indossato ogni notte.",
+  },
+  race: {
+    name: "Previsioni gara",
+    short: "I tuoi tempi su 5 km, 10 km, mezza e maratona dal modello di Pulse.",
+    represents:
+      "Il tempo che la tua fisiologia attuale permette su un percorso piatto in buone condizioni, con passo regolare e buon rifornimento. È una lettura della forma, non una promessa: stato di allenamento, scarico, meteo e gestione della gara decidono il giorno.",
+    computed: [
+      "Si combinano due modelli indipendenti.",
+      "Modello di prestazione (CS/D′). Fino a ~30 min, v = CS + D′/t. Oltre, la velocità scende sotto la CS in modo log-lineare: v = CS × (1 − E × ln(t / 30 min)) + D′/t. E, il coefficiente di resistenza, è personalizzato dalla mediana del decoupling dei tuoi lunghi (≥ 90 min, ultimi 90 giorni): 0% dà E ≈ 0,045, 5% dà ≈ 0,060. Ogni distanza si risolve per iterazione, t = distanza / v(t).",
+      "Modello fisiologico (FC). I runner allenati gareggiano a una tipica frazione media della FC max: 5 km ~95,5%, 10 km ~92,5%, mezza ~89,5%, maratona ~85,5%. Quella FC viene convertita in passo con la tua relazione FC-velocità dai segmenti costanti. Per mezza e maratona si corregge per la deriva cardiaca, usando metà della tua deriva tipica nei lunghi.",
+      "Media di Pulse: il modello di prestazione conosce solo gli sforzi massimali che hai davvero corso. Quando lo sforzo valido più lungo è sotto i 15 min pesa il 25% (altrimenti il 50%), il modello fisiologico il resto.",
+      "La banda copre le bande di entrambi i modelli (banda CS al 95% con E ± 0,012; frazioni di FC gara ± ~1,5% della max).",
+    ],
+    confidence:
+      "I due modelli divergono di più quando alla CS manca un recente sforzo a tutta di 15–20 min, ed è il tuo caso ora: per la maratona la prestazione dice 3:21, la fisiologia 3:03. Una gara di preparazione sui 10 km li riconcilierebbe e restringerebbe la banda.",
+    garmin: "Mostrate accanto alle previsioni gara Garmin quando disponibili.",
+  },
+  load: {
+    name: "Carico di allenamento",
+    short: "Lo stress di allenamento settimanale.",
+    represents: "Il carico Garmin basato su EPOC per attività, sommato per settimana. La Fase 2 aggiunge il nostro carico basato sul passo (rTSS dalla CS) e forma/fatica/condizione.",
+    computed: ["Somma del carico di allenamento Garmin di ogni attività."],
+    confidence: "Il carico Garmin è una scatola nera; il nostro sarà trasparente.",
+  },
+};

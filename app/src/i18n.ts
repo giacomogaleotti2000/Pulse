@@ -1,0 +1,101 @@
+// English / Italian. English strings are the keys; missing keys fall back to English.
+
+export type Lang = "en" | "it";
+
+let lang: Lang = (() => {
+  try {
+    return (localStorage.getItem("pulse.lang") as Lang) || (navigator.language.startsWith("it") ? "it" : "en");
+  } catch {
+    return "en";
+  }
+})();
+
+export const getLang = () => lang;
+export function setLang(l: Lang) {
+  lang = l;
+  try {
+    localStorage.setItem("pulse.lang", l);
+  } catch {}
+}
+
+export function t(s: string): string {
+  return lang === "it" ? IT[s] ?? s : s;
+}
+
+/** Translate static text nodes in a freshly rendered subtree (exact matches, trimmed). */
+export function translateDom(root: HTMLElement) {
+  if (lang === "en") return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let n: Node | null;
+  while ((n = walker.nextNode())) {
+    const raw = n.nodeValue ?? "";
+    const key = raw.trim();
+    if (key && IT[key]) n.nodeValue = raw.replace(key, IT[key]);
+  }
+}
+
+const IT: Record<string, string> = {
+  // navigation
+  Overview: "Panoramica", Thresholds: "Soglie", Zones: "Zone", Activities: "Attività", Body: "Corpo", Lab: "Laboratorio", Methods: "Metodi",
+  Marathon: "Maratona", days: "giorni", "Update data": "Aggiorna dati", "Syncing…": "Sincronizzazione…", "Loading…": "Caricamento…", Close: "Chiudi",
+  data: "dati", "← Activities": "← Attività",
+  // sections and cards
+  "Race predictions": "Previsioni gara", Training: "Allenamento", "Recent runs": "Corse recenti", Evidence: "Evidenze",
+  "Weekly running volume": "Volume settimanale di corsa", "Intensity distribution, last 8 weeks": "Distribuzione dell'intensità, ultime 8 settimane",
+  "Critical speed over time": "Velocità critica nel tempo", "LT2 heart rate vs Garmin LTHR": "FC a LT2 vs LTHR Garmin",
+  "Critical power vs Garmin FTP": "Potenza critica vs FTP Garmin", "Pace at 145 bpm": "Passo a 145 bpm",
+  "HR vs GAP pace · steady segments, 60 days": "FC vs passo GAP · segmenti costanti, 60 giorni",
+  "Long runs · decoupling vs HR": "Lunghi · decoupling vs FC", "DFA-α1 vs HR · last 30 days": "DFA-α1 vs FC · ultimi 30 giorni",
+  "Personal zones": "Zone personali", "How these differ from Garmin's": "Differenze rispetto a Garmin", "Marathon pacing context": "Contesto per il passo maratona",
+  "Pace · heart rate · elevation": "Passo · frequenza cardiaca · altimetria", Route: "Percorso", "Cadence · power": "Cadenza · potenza",
+  "DFA-α1 during the run": "DFA-α1 durante la corsa", Laps: "Giri", "Overnight HRV": "HRV notturna", "Resting heart rate": "Frequenza cardiaca a riposo",
+  "Sleep stages": "Fasi del sonno", "Sleep score · body battery peak": "Punteggio sonno · picco Body Battery", "Stress (daily average)": "Stress (media giornaliera)",
+  "Training readiness (Garmin)": "Prontezza all'allenamento (Garmin)", "Best-effort curve with the CS model": "Curva dei migliori sforzi con il modello CS",
+  "Efficiency factor per steady run": "Fattore di efficienza per corsa costante", "Decoupling of long runs over time": "Decoupling dei lunghi nel tempo",
+  // KPI labels
+  "Critical speed": "Velocità critica", "Critical speed · LT2": "Velocità critica · LT2", "LT2 heart rate": "FC a LT2", "LT1 heart rate": "FC a LT1",
+  "Critical power": "Potenza critica", "Pace @ 145 bpm": "Passo a 145 bpm", "D′ reserve": "Riserva D′", "HRV last night": "HRV stanotte",
+  "Resting HR": "FC a riposo", "VO2max (Garmin)": "VO2max (Garmin)", "Efficiency (28d)": "Efficienza (28 g)", "HRV thresholds": "Soglie HRV",
+  Distance: "Distanza", "Moving time": "Tempo in movimento", "Pace / GAP": "Passo / GAP", "Heart rate": "Frequenza cardiaca", Decoupling: "Decoupling",
+  "5K": "5 km", "10K": "10 km", "Half marathon": "Mezza maratona", performance: "prestazione", physiological: "fisiologico",
+  "aerobic efficiency": "efficienza aerobica", "distance above CS": "distanza sopra CS", "median of steady runs": "mediana delle corse costanti",
+  "no data yet": "nessun dato", "low confidence": "bassa affidabilità", "enable Log HRV on the watch": "attiva Registra HRV sull'orologio",
+  "not identified": "non identificata", "HRVT1 / HRVT2 (DFA-α1)": "HRVT1 / HRVT2 (DFA-α1)",
+  // table headers
+  Date: "Data", Run: "Corsa", Name: "Nome", Type: "Tipo", Time: "Tempo", Pace: "Passo", HR: "FC", Load: "Carico", Gain: "Dislivello",
+  "Max HR": "FC max", Cadence: "Cadenza", Power: "Potenza",
+  // empty states
+  "Daily wellness data is still syncing.": "I dati giornalieri sul benessere sono ancora in sincronizzazione.",
+  "No beat-to-beat data in this file.": "Nessun dato battito-battito in questo file.",
+  "Zones appear after the models run.": "Le zone compaiono dopo l'esecuzione dei modelli.",
+  "No beat-to-beat data yet. On the watch: Sensors & Accessories → your HRM → Log HRV → On. Thresholds appear after a few runs.":
+    "Ancora nessun dato battito-battito. Sull'orologio: Sensori e accessori → la tua fascia cardio → Registra HRV → On. Le soglie compaiono dopo qualche corsa.",
+  // subtitles
+  "Our estimates of your physiological boundaries, with 95% bands, next to Garmin's": "Le nostre stime dei tuoi confini fisiologici, con bande al 95%, accanto a quelle Garmin",
+  "Anchored to your critical speed and mapped to your own HR-pace relation, not % of max HR": "Ancorate alla tua velocità critica e convertite con la tua relazione FC-passo, non in % della FC max",
+  "Recovery signals judged against your own baseline · Phase 3 adds Pulse readiness and warning flags": "Segnali di recupero valutati rispetto al tuo baseline · la Fase 3 aggiunge la prontezza Pulse e gli avvisi",
+  "Pace-duration profile, the critical speed model and efficiency trends": "Profilo passo-durata, modello della velocità critica e andamento dell'efficienza",
+  "What every number represents and exactly how Pulse computes it": "Cosa rappresenta ogni numero e come Pulse lo calcola esattamente",
+  "days to the marathon · everything below is computed by Pulse unless marked Garmin": "giorni alla maratona · tutto ciò che segue è calcolato da Pulse, salvo dove indicato Garmin",
+  "activities · click a row for streams, laps and model features": "attività · clicca una riga per tracce, giri e indicatori del modello",
+  // zone descriptions
+  "Recovery jogs, warm-ups. Restores without adding fatigue.": "Corsa di recupero, riscaldamento. Rigenera senza aggiungere fatica.",
+  "The bulk of your volume. Builds mitochondria and fat oxidation.": "La maggior parte del volume. Sviluppa mitocondri e ossidazione dei grassi.",
+  "Steady to marathon effort. Specific endurance, but costly in volume.": "Ritmo medio fino a maratona. Resistenza specifica, ma costosa in volume.",
+  "Threshold: tempo, cruise intervals. Raises CS directly.": "Soglia: tempo run, intervalli a soglia. Alza direttamente la CS.",
+  "Above CS: VO2max intervals and race surges. Spends D′.": "Sopra CS: intervalli al VO2max e cambi di ritmo. Consuma D′.",
+  "Z1 Recovery": "Z1 Recupero", "Z2 Endurance": "Z2 Fondo", "Z3 Steady / marathon": "Z3 Medio / maratona", "Z4 Threshold": "Z4 Soglia", "Z5 VO2 / severe": "Z5 VO2 / severo",
+  "Your watch uses % of max HR (zone tops 93/111/130/148/167 bpm). Pulse anchors zones to critical speed, the physiological boundary measured from your own maximal efforts, then converts pace to HR with your personal HR-pace relation. For threshold work, that difference can put a session in the wrong domain.":
+    "Il tuo orologio usa la % della FC max (limiti superiori 93/111/130/148/167 bpm). Pulse ancora le zone alla velocità critica, il confine fisiologico misurato dai tuoi sforzi massimali, poi converte il passo in FC con la tua relazione FC-passo personale. Per il lavoro a soglia questa differenza può collocare una seduta nel dominio sbagliato.",
+  "Well-trained marathoners typically race at about 85–93% of critical speed (Z3 here), drifting lower with less durability. Phase 2 adds a personal marathon pace band from CS, D′ and your long-run decoupling.":
+    "I maratoneti allenati corrono tipicamente all'85–93% circa della velocità critica (qui Z3), più in basso con minore durabilità. La Fase 2 aggiunge una banda personale di passo maratona da CS, D′ e decoupling dei lunghi.",
+  // chart series
+  Pulse: "Pulse", "Last night": "Stanotte", "7-day": "7 giorni", Deep: "Profondo", Light: "Leggero", REM: "REM", Awake: "Sveglio",
+  "Sleep score": "Punteggio sonno", "Body battery peak": "Picco Body Battery", Readiness: "Prontezza", Stress: "Stress",
+  "Last 90 days": "Ultimi 90 giorni", "Previous 9 months": "9 mesi precedenti", "CS model: v = CS + D′/t": "Modello CS: v = CS + D′/t",
+  Elevation: "Altimetria",
+  // drawer
+  "Your current value": "Il tuo valore attuale", "What it represents": "Cosa rappresenta", "How Pulse computes it": "Come lo calcola Pulse",
+  Formula: "Formula", Confidence: "Affidabilità", "Versus Garmin": "Rispetto a Garmin", References: "Bibliografia",
+  "What is this and how is it computed?": "Cos'è e come viene calcolato?",
+};

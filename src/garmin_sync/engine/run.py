@@ -126,6 +126,26 @@ def compute_estimates(con: sqlite3.Connection, step_days: int = 7) -> int:
         if cs:
             _put(rows, ds, "cs_mps", cs["cs"], cs["cs_lo"], cs["cs_hi"], cs["n"], f"CS 2-param, maximal efforts 3-20 min, {cs['window_days']}d", M.detail(cs))
             _put(rows, ds, "dprime_m", cs["dprime"], n=cs["n"], method="D' from same fit")
+        pa = M.race_predictions(cs, rf, d) if cs else None
+        pb = M.race_predictions_hr(hrfit, max_hr, rf, d) if hrfit and max_hr else None
+        if pa:
+            meta_e = pa.pop("_e")
+            for name, pr in pa.items():
+                _put(rows, ds, f"pred_cs_{name}_s", pr["t"], pr["lo"], pr["hi"], cs["n"],
+                     f"Performance model: CS/D' + endurance coeff E={meta_e['e']:.3f} ({meta_e['n']} long runs)")
+        if pb:
+            drift = pb.pop("_drift")
+            for name, pr in pb.items():
+                _put(rows, ds, f"pred_hr_{name}_s", pr["t"], pr["lo"], pr["hi"], hrfit["n"],
+                     f"Physiological model: race HR fraction of max {max_hr:.0f} via HR-speed fit, drift {drift:.1f}%")
+        if pa and pb:
+            # Blend: the performance model is only as good as the maximal efforts behind it.
+            longest = max(e["duration_s"] for e in cs["envelope"])
+            wa = 0.5 if longest >= 900 else 0.25
+            for name in pa:
+                a, b = pa[name], pb[name]
+                _put(rows, ds, f"pred_{name}_s", wa * a["t"] + (1 - wa) * b["t"], min(a["lo"], b["lo"]), max(a["hi"], b["hi"]), None,
+                     f"Pulse blend: {wa:.0%} performance (CS/D') + {1 - wa:.0%} physiological (HR) model")
         cp = M.critical_speed(mm, d, max_hr, col="power_w")
         if cp:
             _put(rows, ds, "cp_w", cp["cs"], cp["cs_lo"], cp["cs_hi"], cp["n"], "CP 2-param, 90d mean-max power 3-20 min")
