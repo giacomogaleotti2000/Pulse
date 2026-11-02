@@ -7,7 +7,6 @@ import { DOCS_IT } from "./metrics_it";
 
 const doc = (id: string): MetricDoc | undefined => (DOCS[id] ? (getLang() === "it" ? ({ ...DOCS[id], ...DOCS_IT[id] } as MetricDoc) : DOCS[id]) : undefined);
 
-const RACE = new Date("2026-11-27T09:00:00");
 type Row = Record<string, any>;
 
 // ---------------------------------------------------------------- formatting
@@ -26,7 +25,6 @@ const hms = (s?: number | null) => {
 const num = (v: any, d = 0) => (v == null || Number.isNaN(v) ? "–" : Number(v).toFixed(d));
 const km = (m?: number) => (m ? (m / 1000).toFixed(1) : "–");
 const $ = (sel: string) => document.querySelector(sel) as HTMLElement | null;
-const daysLeft = () => Math.ceil((RACE.getTime() - Date.now()) / 86400000);
 const minLabel = (v: number) => `${Math.floor(v)}:${String(Math.round((v % 1) * 60)).padStart(2, "0")}`;
 
 // ---------------------------------------------------------------- shell
@@ -50,7 +48,7 @@ document.querySelector("#app")!.innerHTML = `
     ${PAGES.map(([id, label]) => `<div class="nav" data-page="${id}"><svg viewBox="0 0 24 24">${ICONS[id]}</svg>${label}</div>`).join("")}
     <div class="spacer"></div>
     <div class="lang"><span data-lang="en" class="${getLang() === "en" ? "on" : ""}">EN</span><span data-lang="it" class="${getLang() === "it" ? "on" : ""}">IT</span></div>
-    <div class="race"><div class="label">${t("Marathon")}</div><div class="days">${daysLeft()} ${t("days")}</div><div class="date">${RACE.toLocaleDateString(getLang() === "it" ? "it-IT" : "en-GB", { day: "numeric", month: "short", year: "numeric" })}</div></div>
+
   </aside>
   <main class="main" id="main"></main>
   <div class="drawer-bg" id="drawer-bg"></div>
@@ -194,7 +192,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
     const lastHrv = dly.find((d) => d.hrv_last_night != null);
     const lastRhr = dly.find((d) => d.resting_hr != null);
     const vo2 = dly.find((d) => d.vo2max_run != null);
-    el.innerHTML = `${header("Overview", `${daysLeft()} ${t("days to the marathon · everything below is computed by Pulse unless marked Garmin")}`, ov.last_sync_epoch)}
+    el.innerHTML = `${header("Overview", t("Everything below is computed by Pulse unless marked Garmin"), ov.last_sync_epoch)}
       <div class="grid g-5">
         ${kpi("Critical speed", pace(L("cs_mps")), "/km", latest.cs_mps ? `band ${pace(latest.cs_mps.lo)}–${pace(latest.cs_mps.hi)}` : "", "cs", true)}
         ${kpi("LT2 heart rate", num(L("lt2_hr")), "bpm", `Garmin LTHR ${num(L("garmin_lthr"))}`, "lt2_hr", false, L("lt2_hr") && L("garmin_lthr") ? `${L("lt2_hr") - L("garmin_lthr") > 0 ? "+" : ""}${num(L("lt2_hr") - L("garmin_lthr"))} vs Garmin` : undefined)}
@@ -213,7 +211,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
         const r = latest[`pred_${k}_s`], a = latest[`pred_cs_${k}_s`], b = latest[`pred_hr_${k}_s`];
         const g = (ov.garmin_preds as Row[]).find((x) => x.metric === `race_pred_${k}_s`);
         const meta = r ? `${paceS(r.value / (Number(dist) / 1000))} /km · ${hms(r.lo)}–${hms(r.hi)}<br>${t("performance")} ${hms(a?.value)} · ${t("physiological")} ${hms(b?.value)}` : "";
-        return kpi(t(String(label)), hms(r?.value), "", meta, "race", k === "marathon", g ? `Garmin ${hms(g.value)}` : undefined);
+        return kpi(t(String(label)), hms(r?.value), "", meta, "race", false, g ? `Garmin ${hms(g.value)}` : undefined);
       }).join("")}</div>
       <div class="section-title">Training</div>
       <div class="grid g-21">
@@ -343,7 +341,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
       </div>
       <div class="grid g-2" style="margin-top:16px">
         <div class="card"><h3>How these differ from Garmin's</h3><p style="color:var(--text-2);line-height:1.6;font-size:14px;margin:0">Your watch uses % of max HR (zone tops 93/111/130/148/167 bpm). Pulse anchors zones to critical speed, the physiological boundary measured from your own maximal efforts, then converts pace to HR with your personal HR-pace relation. For threshold work, that difference can put a session in the wrong domain.</p></div>
-        <div class="card"><h3>Marathon pacing context</h3><p style="color:var(--text-2);line-height:1.6;font-size:14px;margin:0">Well-trained marathoners typically race at about 85–93% of critical speed (Z3 here), drifting lower with less durability. Phase 2 adds a personal marathon pace band from CS, D′ and your long-run decoupling.</p></div>
+        <div class="card"><h3>Race pacing context</h3><p style="color:var(--text-2);line-height:1.6;font-size:14px;margin:0">As a rule of thumb, 5K is raced above CS (Z5), 10K close to CS (Z4), the half marathon around 93–96% of CS and the marathon around 85–93% (Z3), lower with less durability. Your race predictions on Overview turn this into times.</p></div>
       </div>`;
   },
 

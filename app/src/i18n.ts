@@ -76,7 +76,7 @@ const IT: Record<string, string> = {
   "Recovery signals judged against your own baseline · Phase 3 adds Pulse readiness and warning flags": "Segnali di recupero valutati rispetto al tuo baseline · la Fase 3 aggiunge la prontezza Pulse e gli avvisi",
   "Pace-duration profile, the critical speed model and efficiency trends": "Profilo passo-durata, modello della velocità critica e andamento dell'efficienza",
   "What every number represents and exactly how Pulse computes it": "Cosa rappresenta ogni numero e come Pulse lo calcola esattamente",
-  "days to the marathon · everything below is computed by Pulse unless marked Garmin": "giorni alla maratona · tutto ciò che segue è calcolato da Pulse, salvo dove indicato Garmin",
+  "Everything below is computed by Pulse unless marked Garmin": "Tutto ciò che segue è calcolato da Pulse, salvo dove indicato Garmin",
   "activities · click a row for streams, laps and model features": "attività · clicca una riga per tracce, giri e indicatori del modello",
   // zone descriptions
   "Recovery jogs, warm-ups. Restores without adding fatigue.": "Corsa di recupero, riscaldamento. Rigenera senza aggiungere fatica.",
@@ -87,8 +87,8 @@ const IT: Record<string, string> = {
   "Z1 Recovery": "Z1 Recupero", "Z2 Endurance": "Z2 Fondo", "Z3 Steady / marathon": "Z3 Medio / maratona", "Z4 Threshold": "Z4 Soglia", "Z5 VO2 / severe": "Z5 VO2 / severo",
   "Your watch uses % of max HR (zone tops 93/111/130/148/167 bpm). Pulse anchors zones to critical speed, the physiological boundary measured from your own maximal efforts, then converts pace to HR with your personal HR-pace relation. For threshold work, that difference can put a session in the wrong domain.":
     "Il tuo orologio usa la % della FC max (limiti superiori 93/111/130/148/167 bpm). Pulse ancora le zone alla velocità critica, il confine fisiologico misurato dai tuoi sforzi massimali, poi converte il passo in FC con la tua relazione FC-passo personale. Per il lavoro a soglia questa differenza può collocare una seduta nel dominio sbagliato.",
-  "Well-trained marathoners typically race at about 85–93% of critical speed (Z3 here), drifting lower with less durability. Phase 2 adds a personal marathon pace band from CS, D′ and your long-run decoupling.":
-    "I maratoneti allenati corrono tipicamente all'85–93% circa della velocità critica (qui Z3), più in basso con minore durabilità. La Fase 2 aggiunge una banda personale di passo maratona da CS, D′ e decoupling dei lunghi.",
+  "As a rule of thumb, 5K is raced above CS (Z5), 10K close to CS (Z4), the half marathon around 93–96% of CS and the marathon around 85–93% (Z3), lower with less durability. Your race predictions on Overview turn this into times.":
+    "Indicativamente, i 5 km si corrono sopra la CS (Z5), i 10 km vicino alla CS (Z4), la mezza intorno al 93–96% della CS e la maratona intorno all'85–93% (Z3), meno con minore durabilità. Le previsioni gara nella Panoramica traducono tutto questo in tempi.",
   // chart series
   Pulse: "Pulse", "Last night": "Stanotte", "7-day": "7 giorni", Deep: "Profondo", Light: "Leggero", REM: "REM", Awake: "Sveglio",
   "Sleep score": "Punteggio sonno", "Body battery peak": "Picco Body Battery", Readiness: "Prontezza", Stress: "Stress",

@@ -9,7 +9,6 @@ import pandas as pd
 
 from .paths import ANALYSIS, DB_PATH
 
-RACE_DATE = date(2026, 11, 27)
 RUN_TYPES = ("running", "trail_running", "treadmill_running", "track_running", "street_running", "indoor_running", "virtual_run")
 
 
@@ -75,7 +74,6 @@ def _summary_md(acts, daily, metrics, wk) -> str:
     today = date.today()
     runs = runs_of(acts)
     lines = [f"# Training snapshot ({today.isoformat()})", ""]
-    lines.append(f"Marathon: {RACE_DATE.isoformat()}, **{(RACE_DATE - today).days} days** away.")
     if not acts.empty:
         lines.append(f"Data: {len(acts)} activities ({len(runs)} runs) from {acts['date'].min()} to {acts['date'].max()}; "
                      f"daily wellness {daily['date'].min() if not daily.empty else 'n/a'} to {daily['date'].max() if not daily.empty else 'n/a'}.")

@@ -10,7 +10,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from garmin_sync.export import RACE_DATE, _hms, _pace, runs_of, weekly
+from garmin_sync.export import _hms, _pace, runs_of, weekly
 from garmin_sync.paths import DB_PATH
 
 BLUE, ORANGE, AQUA, YELLOW, MAGENTA = "#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4"
@@ -68,11 +68,9 @@ if not DB_PATH.exists():
 acts, daily, metrics = load()
 runs = runs_of(acts)
 wk = weekly(acts, daily)
-days_left = (RACE_DATE - date.today()).days
 
-st.title("Marathon build")
+st.title("Running dashboard")
 c = st.columns(5)
-c[0].metric("Days to race", days_left, help=f"Race day {RACE_DATE}")
 if not wk.empty:
     last4 = wk.tail(4)["run_km"].mean()
     c[1].metric("Avg km/week (last 4)", f"{last4:.0f}")
