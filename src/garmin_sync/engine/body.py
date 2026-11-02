@@ -39,6 +39,46 @@ def _z(x: pd.Series, mean: pd.Series, sd: pd.Series) -> pd.Series:
     return (x - mean) / sd.where(sd > 1e-6)
 
 
+DEFAULT_W = (12.0, -10.0, 8.0)
+
+
+def calibrate(con: sqlite3.Connection, idx: pd.DatetimeIndex, z_hrv: pd.Series, z_rhr: pd.Series, z_sleep: pd.Series):
+    """Fit the score weights to how your runs actually went.
+
+    Outcome: efficiency (GAP / heat-corrected HR) of each steady run > 30 min, as % above or below
+    your 28-day median, so fitness trends cancel out. Predictors: that morning's HRV, RHR and
+    sleep z-scores. If the fit is meaningful (n >= 40, r >= 0.15), weights are rescaled so a 1-SD
+    change in predicted performance moves the score by ~15 points; otherwise defaults are kept.
+    """
+    try:
+        rf = pd.read_sql("SELECT f.date, f.gap_mps, f.avg_hr, f.gap_cv, f.dur_s, a.temp_c FROM run_features f JOIN activities a USING(activity_id)", con)
+        heat = con.execute("SELECT detail FROM estimates WHERE metric='heat_bpm_per_c' ORDER BY date DESC LIMIT 1").fetchone()
+    except Exception:
+        return (*DEFAULT_W, None)
+    hk = json.loads(heat[0]) if heat and heat[0] else None
+    rf = rf[(rf["gap_cv"] < 0.10) & (rf["dur_s"] > 1800)].copy()
+    off = rf["temp_c"].apply(lambda t: hk["k"] * max(0.0, t - hk["t0"]) if hk and hk.get("var") == "temp_c" and pd.notna(t) else 0.0)
+    rf["ef"] = rf["gap_mps"] / (rf["avg_hr"] - off)
+    rf = rf.groupby("date")["ef"].mean()
+    rf.index = pd.to_datetime(rf.index)
+    base = rf.rolling("28D", min_periods=4).median().shift(1)
+    y = ((rf - base) / base * 100).rename("y")
+    X = pd.DataFrame({"hrv": z_hrv, "rhr": z_rhr, "sleep": z_sleep}).reindex(y.index)
+    m = pd.concat([X, y], axis=1).dropna()
+    if len(m) < 40:
+        return (*DEFAULT_W, {"n": len(m), "used": False, "reason": "fewer than 40 runs with baselines"})
+    A = np.column_stack([np.ones(len(m)), m[["hrv", "rhr", "sleep"]].to_numpy()])
+    beta, *_ = np.linalg.lstsq(A, m["y"].to_numpy(), rcond=None)
+    pred = A @ beta
+    r = float(np.corrcoef(pred, m["y"])[0, 1]) if pred.std() > 0 else 0.0
+    info = {"n": len(m), "r": r, "coef_pct_per_sd": {"hrv": float(beta[1]), "rhr": float(beta[2]), "sleep": float(beta[3])}}
+    if r < 0.15:
+        return (*DEFAULT_W, {**info, "used": False, "reason": "morning markers do not predict your run efficiency strongly enough (r < 0.15)"})
+    scale = 15.0 / pred.std()
+    w = [float(np.clip(b * scale, -20, 20)) for b in beta[1:]]
+    return (w[0], w[1], w[2], {**info, "used": True, "weights": {"hrv": w[0], "rhr": w[1], "sleep": w[2]}})
+
+
 def compute(con: sqlite3.Connection) -> int:
     con.executescript(SCHEMA)
     d = pd.read_sql("SELECT date, hrv_last_night, resting_hr, sleep_s FROM daily ORDER BY date", con)
@@ -70,9 +110,10 @@ def compute(con: sqlite3.Connection) -> int:
     s_z = _z(sh, sh.rolling(60, min_periods=21).mean().shift(1), sh.rolling(60, min_periods=21).std().shift(1))
 
     tsb = d["tsb"]
-    r_hrv = 12 * hrv_night_z.clip(-2.5, 2.5)
-    r_rhr = -10 * rhr_z.clip(-2.5, 2.5)
-    r_sleep = 8 * s_z.clip(-2.5, 2.5)
+    w_hrv, w_rhr, w_sleep, calib = calibrate(con, d.index, hrv_night_z, rhr_z, s_z)
+    r_hrv = w_hrv * hrv_night_z.clip(-2.5, 2.5)
+    r_rhr = w_rhr * rhr_z.clip(-2.5, 2.5)
+    r_sleep = w_sleep * s_z.clip(-2.5, 2.5)
     r_load = -(((-15 - tsb).clip(lower=0)) * 0.6).clip(upper=20)
     readiness = (60 + r_hrv.fillna(0) + r_rhr.fillna(0) + r_sleep.fillna(0)).clip(0, 100)
     load_prev = d["load"].shift(1)
@@ -106,6 +147,7 @@ def compute(con: sqlite3.Connection) -> int:
 
     # Load -> recovery: how strongly a day's load predicts lower HRV 1-3 days later
     con.execute("DELETE FROM body_stats")
+    con.execute("INSERT OR REPLACE INTO body_stats VALUES (?,?,?)", ("recovery_calibration", calib.get("r") if calib else None, json.dumps(calib or {})))
     L = d["load"].fillna(0)
     best = None
     for lag in (1, 2, 3):

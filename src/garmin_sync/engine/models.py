@@ -55,7 +55,7 @@ def _robust_linfit(x: np.ndarray, y: np.ndarray, iters: int = 3):
 
 # ---------------------------------------------------------------- critical speed
 
-def critical_speed(mm: pd.DataFrame, as_of: date, max_hr: float | None = None, col: str = "gap_mps",
+def critical_speed(mm: pd.DataFrame, as_of: date, max_hr: float | None = None, col: str = "gap_mps", race_ids: set | None = None,
                    windows: tuple[int, ...] = (90, 120, 180)) -> dict | None:
     """CS from the envelope of *maximal* efforts only.
 
@@ -68,7 +68,8 @@ def critical_speed(mm: pd.DataFrame, as_of: date, max_hr: float | None = None, c
         w = w[w["duration_s"].isin(CS_DURATIONS)].dropna(subset=[col])
         if max_hr:
             need = np.where(w["duration_s"] <= 300, 0.85, 0.88) * max_hr
-            w = w[w["hr"] >= need]
+            # recognised races are maximal by definition, whatever their HR fraction
+            w = w[(w["hr"] >= need) | w["activity_id"].isin(race_ids or set())]
         if w.empty:
             continue
         env = w.loc[w.groupby("duration_s")[col].idxmax()]
@@ -213,7 +214,7 @@ RACES = {"5k": 5000.0, "10k": 10000.0, "half": 21097.5, "marathon": 42195.0}
 T_CS = 1800.0  # beyond ~30 min, pace falls below CS (CS is sustainable ~30-40 min)
 
 
-def endurance_coeff(rf: pd.DataFrame, as_of: date) -> tuple[float, float, float, int]:
+def endurance_coeff(rf: pd.DataFrame, as_of: date, base: float | None = None) -> tuple[float, float, float, int]:
     """Endurance (fatigue) coefficient E, personalised by durability.
 
     Base E = 0.055 per ln-unit of time beyond 30 min, which puts the marathon at
@@ -224,10 +225,11 @@ def endurance_coeff(rf: pd.DataFrame, as_of: date) -> tuple[float, float, float,
     w = rf[(rf["date"] > (as_of - timedelta(days=90)).isoformat()) & (rf["date"] <= as_of.isoformat())]
     w = w.dropna(subset=["decoupling_pct"])
     w = w[(w["dec_dur_s"] >= 5400) & (w["gap_cv"] < 0.12)]
-    e = 0.055
+    e = base or 0.055
     if len(w) >= 2:
         dec = float(w["decoupling_pct"].clip(-2, 12).median())
-        e = float(np.clip(0.045 + 0.003 * dec, 0.040, 0.075))  # 0% -> 0.045, 5% -> 0.060
+        # durability shifts E around its base (from your races when available): +/-0.003 per % decoupling vs 3.3%
+        e = float(np.clip((base or 0.055) + 0.003 * (dec - 3.3), 0.030, 0.090))
     return e, max(0.035, e - 0.012), e + 0.012, len(w)
 
 
@@ -246,8 +248,8 @@ def race_time(dist: float, cs: float, dprime: float, e: float) -> float:
     return float(t)
 
 
-def race_predictions(cs: dict, rf: pd.DataFrame, as_of: date) -> dict:
-    e, e_lo, e_hi, n = endurance_coeff(rf, as_of)
+def race_predictions(cs: dict, rf: pd.DataFrame, as_of: date, e_base: float | None = None) -> dict:
+    e, e_lo, e_hi, n = endurance_coeff(rf, as_of, e_base)
     out = {}
     for name, dist in RACES.items():
         mid = race_time(dist, cs["cs"], cs["dprime"], e)
@@ -278,3 +280,55 @@ def race_predictions_hr(hrfit: dict, max_hr: float, rf: pd.DataFrame, as_of: dat
         out[name] = t
     out["_drift"] = drift
     return out
+
+
+# ---------------------------------------------------------------- heat
+
+def heat_model(seg: pd.DataFrame, cs_hist: pd.DataFrame, t0_grid=(6, 8, 10, 12, 14, 16)) -> dict | None:
+    """Personal heat effect on HR: extra bpm per degree above a threshold temperature.
+
+    Each steady segment's intensity is expressed relative to the critical speed valid on its
+    date (GAP / CS), which removes fitness changes across seasons. HR is fitted on relative
+    intensity over the whole history; the residuals are regressed on max(0, T - T0) for air
+    temperature and dew point at the start of the run. The best T0/variable is kept.
+    """
+    if cs_hist.empty:
+        return None
+    s = seg.dropna(subset=["hr", "gap_mps"]).copy()
+    s = s[s["grade"].abs() < 0.04].sort_values("date")
+    s["d"] = pd.to_datetime(s["date"])
+    c = cs_hist.assign(d=pd.to_datetime(cs_hist["date"]))[["d", "value"]].sort_values("d")
+    s = pd.merge_asof(s, c, on="d").rename(columns={"value": "cs"}).dropna(subset=["cs"])
+    if len(s) < 150:
+        return None
+    s["rel"] = s["gap_mps"] / s["cs"]
+    beta, _, _, _ = _robust_linfit(s["rel"].to_numpy(), s["hr"].to_numpy())
+    s["resid"] = s["hr"] - (beta[0] + beta[1] * s["rel"])
+    s = s[s["resid"].abs() < 25]
+    best = None
+    for var in ("temp_c", "dew_c"):
+        rv = s.dropna(subset=[var])
+        if len(rv) < 100:
+            continue
+        for t0 in t0_grid:
+            x = (rv[var] - t0).clip(lower=0).to_numpy()
+            if x.std() < 1:
+                continue
+            bb, se, r2, _ = _robust_linfit(x, rv["resid"].to_numpy())
+            if best is None or r2 > best["r2"]:
+                best = {"var": var, "t0": float(t0), "k": float(bb[1]), "k_se": float(se[1]), "r2": float(r2), "n": len(rv)}
+    if not best or best["k"] <= 0:
+        return None
+    best["lo"], best["hi"] = best["k"] - 1.96 * best["k_se"], best["k"] + 1.96 * best["k_se"]
+    by = s.dropna(subset=["temp_c"]).groupby(pd.cut(s["temp_c"], [-20, 5, 10, 15, 20, 25, 30, 45]), observed=True)["resid"].agg(["mean", "count"])
+    best["by_temp"] = [{"bin": str(i), "mean": float(r["mean"]), "n": int(r["count"])} for i, r in by.iterrows()]
+    return best
+
+
+def heat_offset(hm: dict | None, temp_c, dew_c) -> float:
+    if not hm:
+        return 0.0
+    v = temp_c if hm["var"] == "temp_c" else dew_c
+    if v is None or pd.isna(v):
+        return 0.0
+    return hm["k"] * max(0.0, float(v) - hm["t0"])

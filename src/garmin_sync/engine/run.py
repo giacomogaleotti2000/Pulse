@@ -124,10 +124,18 @@ def _put(rows: list, d: str, metric: str, value, lo=None, hi=None, n=None, metho
     rows.append((d, metric, float(value), None if lo is None else float(lo), None if hi is None else float(hi), n, method, det))
 
 
-def compute_estimates(con: sqlite3.Connection, step_days: int = 7) -> int:
+def compute_estimates(con: sqlite3.Connection, step_days: int = 7, heat: dict | None = None, race_ids: set | None = None,
+                      e_base: float | None = None) -> int:
     mm = pd.read_sql("SELECT * FROM run_mean_max", con)
-    seg = pd.read_sql("SELECT * FROM run_segments", con)
-    rf = pd.read_sql("SELECT * FROM run_features", con)
+    seg = pd.read_sql("SELECT s.*, a.temp_c, a.dew_c FROM run_segments s LEFT JOIN activities a USING(activity_id)", con)
+    rf = pd.read_sql("SELECT f.*, a.temp_c, a.dew_c FROM run_features f LEFT JOIN activities a USING(activity_id)", con)
+    if heat:
+        # express HR as if run in cool conditions (below the personal heat threshold)
+        off = np.array([M.heat_offset(heat, t, dw) for t, dw in zip(seg["temp_c"], seg["dew_c"])])
+        seg["hr"] = seg["hr"] - off
+        roff = np.array([M.heat_offset(heat, t, dw) for t, dw in zip(rf["temp_c"], rf["dew_c"])])
+        rf["avg_hr"] = rf["avg_hr"] - roff
+        rf["ef"] = rf["gap_mps"] / rf["avg_hr"]
     dw = pd.read_sql("SELECT * FROM dfa_windows", con)
     meta = pd.read_sql("SELECT a.date, m.* FROM fit_meta m JOIN activities a USING(activity_id) ORDER BY a.date", con)
     if mm.empty:
@@ -144,13 +152,13 @@ def compute_estimates(con: sqlite3.Connection, step_days: int = 7) -> int:
     rows: list = []
     for d in sorted(days):
         ds = d.isoformat()
-        cs = M.critical_speed(mm, d, max_hr)
+        cs = M.critical_speed(mm, d, max_hr, race_ids=race_ids)
         hrfit = M.hr_speed(seg, d)
         aet = M.aerobic_threshold(rf, d)
         if cs:
             _put(rows, ds, "cs_mps", cs["cs"], cs["cs_lo"], cs["cs_hi"], cs["n"], f"CS 2-param, maximal efforts 3-20 min, {cs['window_days']}d", M.detail(cs))
             _put(rows, ds, "dprime_m", cs["dprime"], n=cs["n"], method="D' from same fit")
-        pa = M.race_predictions(cs, rf, d) if cs else None
+        pa = M.race_predictions(cs, rf, d, e_base) if cs else None
         pb = M.race_predictions_hr(hrfit, max_hr, rf, d) if hrfit and max_hr else None
         if pa:
             meta_e = pa.pop("_e")
@@ -192,7 +200,7 @@ def compute_estimates(con: sqlite3.Connection, step_days: int = 7) -> int:
                     late = hr0 * (1 + drift / 100) if name in ("half", "marathon") else hr0 * 1.03
                     _put(rows, ds, f"pace_{name}_hr_start", hr0, n=hrfit["n"], method="HR expected at predicted race pace (fresh), from HR-speed fit")
                     _put(rows, ds, f"pace_{name}_hr_late", late, n=hrfit["n"], method=f"HR expected late in the race with your typical drift ({drift:.1f}%)")
-        cp = M.critical_speed(mm, d, max_hr, col="power_w")
+        cp = M.critical_speed(mm, d, max_hr, col="power_w", race_ids=race_ids)
         if cp:
             _put(rows, ds, "cp_w", cp["cs"], cp["cs_lo"], cp["cs_hi"], cp["n"], "CP 2-param, 90d mean-max power 3-20 min")
             _put(rows, ds, "wprime_j", cp["dprime"], n=cp["n"], method="W' from same fit")
@@ -239,11 +247,17 @@ def compute_estimates(con: sqlite3.Connection, step_days: int = 7) -> int:
             _put(rows, ds, "garmin_lthr", last["garmin_lthr"], method="Garmin LTHR from latest FIT")
             _put(rows, ds, "garmin_max_hr", last["garmin_max_hr"], method="Garmin max HR setting")
             _put(rows, ds, "garmin_ftp_w", last["garmin_ftp_w"], method="Garmin running FTP from latest FIT")
+    if heat:
+        _put(rows, date.today().isoformat(), "heat_bpm_per_c", heat["k"], heat["lo"], heat["hi"], heat["n"],
+             f"extra bpm per °C of {'air temperature' if heat['var'] == 'temp_c' else 'dew point'} above {heat['t0']:.0f}°C, vs your HR at the same intensity relative to CS",
+             M.detail(heat))
+    if e_base:
+        _put(rows, date.today().isoformat(), "endurance_e_races", e_base, method="endurance coefficient that reproduces your half/marathon races")
     con.execute("DELETE FROM estimates")
     con.executemany("INSERT OR REPLACE INTO estimates VALUES (?,?,?,?,?,?,?,?)", rows)
 
     # current zones
-    cs = M.critical_speed(mm, today, max_hr)
+    cs = M.critical_speed(mm, today, max_hr, race_ids=race_ids)
     hrfit = M.hr_speed(seg, today)
     aet = M.aerobic_threshold(rf, today)
     con.execute("DELETE FROM zones_current")
@@ -300,9 +314,22 @@ def run(force_features: bool = False) -> dict:
     con.executescript(SCHEMA)
     _migrate(con)
     n = compute_features(con, force=force_features)
-    e = compute_estimates(con)
+    from . import events
+
+    max_hr = observed_max_hr(con) or 190.0
+    ev = events.detect(con, max_hr)
+    race_ids = set(ev.loc[ev["kind"].isin(["race", "test"]), "activity_id"]) if len(ev) else set()
+    compute_estimates(con, race_ids=race_ids)  # pass 1: raw HR, gives CS history
+    cs_hist = pd.read_sql("SELECT date, value FROM estimates WHERE metric='cs_mps' ORDER BY date", con)
+    dp_hist = pd.read_sql("SELECT date, value FROM estimates WHERE metric='dprime_m' ORDER BY date", con)
+    seg = pd.read_sql("SELECT s.*, a.temp_c, a.dew_c FROM run_segments s LEFT JOIN activities a USING(activity_id)", con)
+    heat = M.heat_model(seg, cs_hist)
+    e_base = events.endurance_from_races(ev, cs_hist, dp_hist) if len(ev) else None
+    e = compute_estimates(con, heat=heat, race_ids=race_ids, e_base=e_base)  # pass 2: heat-corrected, race-calibrated
+    bt = events.backtest(con)
     l = load.compute(con)
     b = body.compute(con)
     w = trainings.compute(con)
     con.close()
-    return {"features_computed": n, "estimates": e, "load_days": l, "body_days": b, "workouts": w}
+    return {"features_computed": n, "estimates": e, "races": int((ev["kind"] == "race").sum()) if len(ev) else 0, "backtests": bt,
+            "load_days": l, "body_days": b, "workouts": w}

@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS activities (
   min_temp_c REAL, max_temp_c REAL,
   location TEXT, description TEXT, workout_id INTEGER, lap_count INTEGER,
   avg_resp_rate REAL, steps REAL,
+  temp_c REAL, dew_c REAL, humidity REAL, wind_kph REAL, feels_c REAL, event_type TEXT,
   fastest_1k_s REAL, fastest_mile_s REAL, fastest_5k_s REAL, fastest_10k_s REAL, fastest_half_s REAL,
   pw_z1_s REAL, pw_z2_s REAL, pw_z3_s REAL, pw_z4_s REAL, pw_z5_s REAL,
   has_fit INTEGER
@@ -139,7 +140,12 @@ def _device_map_value(d: Any) -> dict:
 
 # ---------------------------------------------------------------- activities
 
-def _activity_row(item: dict, full: dict | None) -> dict:
+def _f2c(f) -> float | None:
+    v = _num(f)
+    return None if v is None else (v - 32) * 5 / 9
+
+
+def _activity_row(item: dict, full: dict | None, weather: dict | None = None) -> dict:
     s = (full or {}).get("summaryDTO") or {}
     at = item.get("activityType") or {}
     speed = _num(item.get("averageSpeed"))
@@ -191,6 +197,13 @@ def _activity_row(item: dict, full: dict | None) -> dict:
         "fastest_5k_s": _num(item.get("fastestSplit_5000")),
         "fastest_10k_s": _num(item.get("fastestSplit_10000")),
         "fastest_half_s": _num(item.get("fastestSplit_21098")),
+        # Garmin weather (nearest station at start time) is in Fahrenheit / mph
+        "temp_c": _f2c((weather or {}).get("temp")),
+        "dew_c": _f2c((weather or {}).get("dewPoint")),
+        "humidity": _num((weather or {}).get("relativeHumidity")),
+        "wind_kph": (_num((weather or {}).get("windSpeed")) or 0) * 1.609 if (weather or {}).get("windSpeed") is not None else None,
+        "feels_c": _f2c((weather or {}).get("apparentTemp")),
+        "event_type": (item.get("eventType") or {}).get("typeKey"),
     }
     if row["vo2max"] is None:
         row["vo2max"] = _num(s.get("vO2MaxValue") or (full or {}).get("vO2MaxValue"))
@@ -332,7 +345,7 @@ def build_activities(con: sqlite3.Connection, rebuild_samples: bool = False) -> 
         if not item:
             continue
         aid = int(item["activityId"])
-        row = _activity_row(item, _load(d / "activity.json"))
+        row = _activity_row(item, _load(d / "activity.json"), _load(d / "weather.json"))
         fit = d / "activity.fit"
         row["has_fit"] = int(fit.exists())
         _upsert(con, "activities", row)

@@ -199,6 +199,32 @@ export const DOCS_IT: Record<string, Partial<MetricDoc>> = {
     ],
     confidence: "Servono alcuni lunghi costanti. Caldo, salite e rifornimento la influenzano; confronta corse simili.",
   },
+  heat: {
+    name: "Correzione per il caldo",
+    short: "Quanto sale la tua frequenza cardiaca col caldo, misurato sulle tue corse.",
+    represents:
+      "Il caldo alza la FC a parità di sforzo (più sangue verso la pelle, temperatura corporea più alta). Senza correzione le corse estive sembrano meno efficienti e le stime basate sulla FC cambiano con le stagioni.",
+    computed: [
+      "Il meteo all'inizio di ogni corsa arriva da Garmin (stazione più vicina): temperatura, punto di rugiada, umidità, vento.",
+      "L'intensità di ogni segmento costante è espressa rispetto alla velocità critica valida in quella data (GAP / CS), così i cambiamenti di forma durante l'anno si annullano.",
+      "La FC viene messa in relazione con l'intensità relativa su tutta la tua storia; i residui si regrediscono su max(0, T − T0) per temperatura dell'aria e punto di rugiada. Si tengono la soglia e la variabile migliori.",
+      "Le stime basate sulla FC usano poi la FC corretta per condizioni fresche: FC − k × max(0, T − T0).",
+    ],
+    formula: "FC_fresco = FC − k · max(0, T − T₀)",
+    confidence: "Dati della stazione meteo all'inizio della corsa, non sulla pelle né per tutta la corsa. L'effetto è più chiaro sopra i 20°C.",
+  },
+  backtest: {
+    name: "Storico delle previsioni",
+    short: "Quanto le previsioni di Pulse sono andate vicine alle tue gare reali.",
+    represents: "Il test onesto di un modello: cosa avrebbe previsto prima di ogni gara, confrontato con quello che hai corso.",
+    computed: [
+      "Le gare vengono riconosciute in automatico: distanza standard (±2,5%), corsa continua a passo regolare con FC da gara; contano anche l'etichetta gara di Garmin e i nomi tipici. Puoi correggere qualsiasi attività.",
+      "Per ogni gara, la previsione calcolata da Pulse nella settimana precedente viene riportata alla distanza esatta corsa (Riegel, esponente 1,06) e confrontata col risultato.",
+      "Le gare riconosciute contano anche come sforzi massimali per la velocità critica, e le tue mezze e maratone calibrano il coefficiente di resistenza.",
+    ],
+    formula: "errore % = (previsto − reale) / reale × 100",
+    confidence: "Poche gare; una gara non corsa a tutta può falsare il quadro, quindi segnala come 'Non gara'.",
+  },
   readiness: {
     name: "Recupero notturno",
     short: "Quanto bene il corpo ha recuperato durante la notte, rispetto ai tuoi valori normali.",
@@ -208,7 +234,8 @@ export const DOCS_IT: Record<string, Partial<MetricDoc>> = {
       "HRV: ln(HRV notturna). L'ultima notte e la media a 7 giorni si confrontano con media e deviazione standard a 60 giorni. La banda normale è la media a 60 giorni ± 0,5 deviazioni standard.",
       "FC a riposo: media a 3 giorni rispetto a media e deviazione standard a 60 giorni.",
       "Sonno: ultima notte rispetto alla tua media a 60 giorni; fabbisogno = mediana a 60 giorni (almeno 7 h); debito = somma delle carenze delle ultime 7 notti.",
-      "Punteggio = 60 + 12·z(HRV) − 10·z(FC riposo) + 8·z(sonno), limitato tra 0 e 100.",
+      "Punteggio = 60 + w₁·z(HRV) + w₂·z(FC riposo) + w₃·z(sonno), limitato tra 0 e 100. Pesi predefiniti 12 / −10 / 8.",
+      "Calibrazione: i pesi vengono stimati su come sono andate davvero le tue corse costanti (efficienza rispetto alla mediana a 28 giorni, corretta per il caldo) in base ai valori di quella mattina. Si usano solo se la relazione è significativa (≥ 40 corse, r ≥ 0,15).",
       "Consiglio: se il punteggio è buono ma il carico di ieri era oltre 1,5× la tua media giornaliera (forma) o la condizione è sotto −15, il carico è ancora nelle gambe: tieni la giornata facile.",
       "Avvisi: HRV sotto la banda per 3+ giorni; HRV bassa e FC a riposo alta insieme (possibile malattia o sovraccarico); debito di sonno oltre 5 h; ACWR oltre 1,5.",
     ],

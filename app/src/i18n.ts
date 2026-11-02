@@ -185,6 +185,22 @@ const IT: Record<string, string> = {
   "Expected load": "Carico atteso", "Form tomorrow": "Condizione domani", "Planned profile: pace and expected heart rate": "Profilo previsto: passo e frequenza cardiaca attesa",
   Step: "Fase", "Expected HR": "FC attesa", Note: "Nota", "What to expect": "Cosa aspettarsi", Refines: "Affina", "How Pulse reads it": "Come lo legge Pulse", "Before you go": "Prima di partire",
   time: "tempo",
+  // accuracy
+  race: "gara", test: "test", "Recognised as race": "Riconosciuta come gara", "Recognised as test": "Riconosciuta come test", "set by you": "impostato da te",
+  "Garmin tag": "etichetta Garmin", automatic: "automatico", "Not a race or test": "Non è una gara né un test", Automatic: "Automatico", Race: "Gara", Test: "Test",
+  "Not a race": "Non gara", "Recomputing models…": "Ricalcolo dei modelli…", "dew point": "punto di rugiada", "air temperature": "temperatura dell'aria",
+  "Track record: past predictions vs your races": "Storico: previsioni passate vs le tue gare", races: "gare", "inside the band": "dentro la banda", "median error": "errore mediano",
+  bias: "scostamento medio", Actual: "Reale", error: "errore",
+  "Negative error = the prediction was faster than the race. The prediction shown is the one Pulse would have displayed the week before. A race that wasn't all-out (e.g. run for fun or right after another race) can be marked 'Not a race' on its activity page.":
+    "Errore negativo = la previsione era più veloce della gara. La previsione mostrata è quella che Pulse avrebbe mostrato la settimana prima. Una gara non corsa a tutta (per divertimento o subito dopo un'altra gara) si può segnare come 'Non gara' nella sua pagina.",
+  "No recognised races yet. Mark one on its activity page.": "Nessuna gara riconosciuta. Puoi segnarne una dalla pagina dell'attività.",
+  "Heat effect on your heart rate": "Effetto del caldo sulla tua FC", "Your heat model": "Il tuo modello del caldo", above: "sopra", "95% band": "banda al 95%",
+  "At 25°C your HR is about": "A 25°C la tua FC è circa", "higher than at the same effort in cool weather; at 30°C about": "più alta che allo stesso sforzo col fresco; a 30°C circa",
+  "HR-based estimates (efficiency, LT2 HR, zones, physiological predictions) now use HR corrected to cool conditions, so summer runs no longer look worse than they were.":
+    "Le stime basate sulla FC (efficienza, FC a LT2, zone, previsioni fisiologiche) ora usano la FC corretta per condizioni fresche, così le corse estive non sembrano più peggiori di quanto erano.",
+  "Not enough runs with weather data yet.": "Non ci sono ancora abbastanza corse con dati meteo.",
+  "Weights calibrated on": "Pesi calibrati su", "of your runs": "tue corse", "resting HR weighs most, then sleep, then HRV.": "la FC a riposo pesa di più, poi il sonno, poi l'HRV.",
+  "Default weights": "Pesi predefiniti",
   // history panel
   min: "min", max: "max", "change in period": "variazione nel periodo", "How it is computed": "Come si calcola", "Open page": "Apri pagina", All: "Tutto",
   "Pace at your reference heart rate": "Passo alla tua FC di riferimento",

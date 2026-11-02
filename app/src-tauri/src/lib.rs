@@ -216,8 +216,8 @@ fn activities() -> Result<Value, String> {
     rows(
         "SELECT a.activity_id, a.date, a.start_local, a.name, a.type, a.distance_m, a.moving_s, a.avg_pace_s_per_km,
                 a.avg_hr, a.max_hr, a.elev_gain_m, a.training_load, a.aerobic_te, a.anaerobic_te, a.avg_power_w,
-                a.avg_cadence_spm, a.has_fit, f.ef, f.decoupling_pct, f.gap_mps, m.rpe, m.feel
-         FROM activities a LEFT JOIN run_features f USING(activity_id) LEFT JOIN fit_meta m USING(activity_id)
+                a.avg_cadence_spm, a.has_fit, f.ef, f.decoupling_pct, f.gap_mps, m.rpe, m.feel, e.kind AS event, a.temp_c
+         FROM activities a LEFT JOIN run_features f USING(activity_id) LEFT JOIN fit_meta m USING(activity_id) LEFT JOIN events e USING(activity_id)
          ORDER BY a.start_local DESC",
         &[],
     )
@@ -227,6 +227,7 @@ fn activities() -> Result<Value, String> {
 fn activity(id: i64) -> Result<Value, String> {
     Ok(json!({
         "summary": rows("SELECT * FROM activities WHERE activity_id = ?1", &[&id])?,
+        "event": rows("SELECT * FROM events WHERE activity_id = ?1", &[&id])?,
         // 1 Hz is too dense for the UI: one sample every 3 s keeps shape and stays fast
         "samples": rows("SELECT t_s, lat, lon, distance_m, speed_mps, hr, cadence_spm, altitude_m, power_w, gct_ms, vert_osc_mm
                          FROM samples WHERE activity_id = ?1 AND CAST(t_s AS INTEGER) % 3 = 0 ORDER BY t_s", &[&id])?,
@@ -400,6 +401,49 @@ fn trainings() -> Result<Value, String> {
 }
 
 #[tauri::command]
+fn accuracy() -> Result<Value, String> {
+    Ok(json!({
+        "events": rows("SELECT * FROM events ORDER BY date DESC", &[])?,
+        "backtest": rows("SELECT * FROM backtest ORDER BY date", &[])?,
+        "heat": rows("SELECT value, lo, hi, n, method, detail FROM estimates WHERE metric = 'heat_bpm_per_c' ORDER BY date DESC LIMIT 1", &[])?,
+        "calibration": rows("SELECT value, detail FROM body_stats WHERE key = 'recovery_calibration'", &[])?,
+    }))
+}
+
+/// Mark an activity as race / test / none, or clear the override ("auto").
+#[tauri::command]
+fn set_event(activity_id: i64, kind: String) -> Result<(), String> {
+    if !["race", "test", "none", "auto"].contains(&kind.as_str()) {
+        return Err("bad kind".into());
+    }
+    let path = profile_dir().join("overrides.json");
+    let mut v: Value = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| json!({}));
+    if !v.get("events").map(|e| e.is_object()).unwrap_or(false) {
+        v["events"] = json!({});
+    }
+    let ev = v["events"].as_object_mut().unwrap();
+    if kind == "auto" { ev.remove(&activity_id.to_string()); } else { ev.insert(activity_id.to_string(), json!(kind)); }
+    std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap()).map_err(|e| e.to_string())
+}
+
+/// Recompute models offline (after an override), streaming output like run_sync.
+#[tauri::command]
+async fn run_models(app: AppHandle) -> Result<i32, String> {
+    let root = project_root();
+    tauri::async_runtime::spawn_blocking(move || {
+        let out = Command::new(uv_binary())
+            .args(["run", "garmin-sync", "--profile", &active_slug(), "models"])
+            .current_dir(&root)
+            .output()
+            .map_err(|e| format!("could not start: {e}"))?;
+        let _ = app.emit("sync-log", String::from_utf8_lossy(&out.stdout).to_string());
+        Ok(out.status.code().unwrap_or(-1))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn days_with_detail() -> Result<Value, String> {
     let dir = profile_dir().join("raw/daily");
     let Ok(rd) = std::fs::read_dir(dir) else { return Ok(json!([])) };
@@ -463,7 +507,7 @@ async fn run_sync(app: AppHandle) -> Result<i32, String> {
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            overview, estimates, zones, mean_max, segments, run_features, dfa, activities, activity, daily, day, days_with_detail, run_sync, profiles, set_profile, add_profile, load, body, predictions, zones_detail, history, trainings
+            overview, estimates, zones, mean_max, segments, run_features, dfa, activities, activity, daily, day, days_with_detail, run_sync, profiles, set_profile, add_profile, load, body, predictions, zones_detail, history, trainings, accuracy, set_event, run_models
         ])
         .run(tauri::generate_context!())
         .expect("error while running Pulse");
@@ -499,6 +543,7 @@ pub fn serve(port: u16) {
             "predictions" => predictions(),
             "zones_detail" => zones_detail(),
             "trainings" => trainings(),
+            "accuracy" => accuracy(),
             "history" => {
                 let get = |k: &str| query.split('&').filter_map(|kv| kv.split_once('=')).find(|(a, _)| *a == k).map(|(_, v)| v.to_string()).unwrap_or_default();
                 history(get("table"), get("col"))

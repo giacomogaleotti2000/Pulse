@@ -633,7 +633,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
     const acts = await call<Row[]>("activities");
     el.innerHTML = `${header("Activities", `${acts.length} ${t("activities · click a row for streams, laps and model features")}`)}
       <div class="card"><div class="table-wrap" style="max-height:calc(100vh - 200px)"><table><thead><tr><th>Date</th><th>Name</th><th>Type</th><th class="num">km</th><th class="num">Time</th><th class="num">Pace</th><th class="num">HR</th><th class="num">Load</th><th class="num">TE</th><th class="num">RPE</th><th class="num">Decoupling</th></tr></thead>
-      <tbody>${acts.map((a) => `<tr class="click" data-act="${a.activity_id}"><td>${a.date}</td><td>${a.name ?? ""}</td><td style="color:var(--text-3)">${(a.type ?? "").replace("_", " ")}</td><td class="num">${km(a.distance_m)}</td><td class="num">${hms(a.moving_s)}</td><td class="num">${a.type?.includes("run") ? paceS(a.avg_pace_s_per_km) : "–"}</td><td class="num">${num(a.avg_hr)}</td><td class="num">${num(a.training_load)}</td><td class="num">${num(a.aerobic_te, 1)}</td><td class="num">${a.rpe ? num(a.rpe / 10) : "–"}</td><td class="num">${decoFlag(a.decoupling_pct)}</td></tr>`).join("")}</tbody></table></div></div>`;
+      <tbody>${acts.map((a) => `<tr class="click" data-act="${a.activity_id}"><td>${a.date}</td><td>${a.name ?? ""} ${a.event ? `<span class="tag ${a.event === "race" ? "build" : "calibrate"}">${t(a.event === "race" ? "race" : "test")}</span>` : ""}</td><td style="color:var(--text-3)">${(a.type ?? "").replace("_", " ")}</td><td class="num">${km(a.distance_m)}</td><td class="num">${hms(a.moving_s)}</td><td class="num">${a.type?.includes("run") ? paceS(a.avg_pace_s_per_km) : "–"}</td><td class="num">${num(a.avg_hr)}</td><td class="num">${num(a.training_load)}</td><td class="num">${num(a.aerobic_te, 1)}</td><td class="num">${a.rpe ? num(a.rpe / 10) : "–"}</td><td class="num">${decoFlag(a.decoupling_pct)}</td></tr>`).join("")}</tbody></table></div></div>`;
     el.querySelectorAll<HTMLElement>("[data-act]").forEach((tr) => tr.addEventListener("click", () => go("activity", Number(tr.dataset.act))));
   },
 
@@ -642,7 +642,12 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
     const a: Row = d.summary[0] ?? {};
     const f: Row = d.features[0] ?? {};
     const s: Row[] = d.samples;
-    el.innerHTML = `<span class="back" id="back">← Activities</span>${header(a.name ?? "Activity", `${a.start_local ?? ""} · ${(a.type ?? "").replace("_", " ")}`)}
+    const ev: Row | undefined = d.event?.[0];
+    const evNow = ev ? (ev.source === "manual" ? ev.kind : "auto") : "auto";
+    const evLabel = ev ? `${t(ev.kind === "race" ? "Recognised as race" : "Recognised as test")} (${t(ev.source === "manual" ? "set by you" : ev.source === "garmin" ? "Garmin tag" : "automatic")})` : t("Not a race or test");
+    el.innerHTML = `<span class="back" id="back">← Activities</span>${header(a.name ?? "Activity", `${a.start_local ?? ""} · ${(a.type ?? "").replace("_", " ")}${a.temp_c != null ? ` · ${Math.round(a.temp_c)}°C, ${t("dew point")} ${Math.round(a.dew_c)}°C` : ""}`)}
+      ${(a.type ?? "").includes("run") ? `<div class="evbar"><span>${evLabel}</span>
+        <div class="ranges" style="margin:0">${[["auto", "Automatic"], ["race", "Race"], ["test", "Test"], ["none", "Not a race"]].map(([k, l]) => `<span data-ev="${k}" class="${evNow === k ? "on" : ""}">${t(l)}</span>`).join("")}</div></div>` : ""}
       <div class="grid g-5">
         ${kpi("Distance", km(a.distance_m), "km", `${num(a.elev_gain_m)} m gain`)}
         ${kpi("Moving time", hms(a.moving_s), "", `elapsed ${hms(a.elapsed_s)}`)}
@@ -661,6 +666,17 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
       <div class="card" style="margin-top:16px"><h3>Laps</h3><div class="table-wrap"><table><thead><tr><th>#</th><th class="num">km</th><th class="num">Time</th><th class="num">Pace</th><th class="num">HR</th><th class="num">Max HR</th><th class="num">Cadence</th><th class="num">Power</th><th class="num">Gain</th></tr></thead>
         <tbody>${(d.laps as Row[]).map((l) => `<tr><td>${l.lap_index + 1}</td><td class="num">${km(l.distance_m)}</td><td class="num">${hms(l.duration_s)}</td><td class="num">${pace(l.avg_speed_mps)}</td><td class="num">${num(l.avg_hr)}</td><td class="num">${num(l.max_hr)}</td><td class="num">${num(l.avg_cadence_spm)}</td><td class="num">${num(l.avg_power_w)}</td><td class="num">${num(l.elev_gain_m)}</td></tr>`).join("")}</tbody></table></div></div>`;
     $("#back")!.addEventListener("click", () => go("activities"));
+    el.querySelectorAll<HTMLElement>("[data-ev]").forEach((b) => b.addEventListener("click", async () => {
+      if (!canSync()) return;
+      await call("set_event", { activityId: id, kind: b.dataset.ev! });
+      const con = $("#console")!;
+      con.textContent = t("Recomputing models…") + "\n";
+      con.classList.add("open");
+      await call("run_models");
+      con.textContent += "✓";
+      setTimeout(() => con.classList.remove("open"), 2500);
+      go("activity", id);
+    }));
     if (!s.length) return;
     const x = s.map((p) => (p.distance_m ?? 0) / 1000);
     const smooth = (arr: (number | null)[], k = 5) => arr.map((_, i) => {
@@ -918,7 +934,28 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
       <div class="grid g-2" style="margin-top:16px">
         <div class="card"><h3>Efficiency factor per steady run ${info("ef")}</h3><div class="chart" id="c-ef"></div></div>
         <div class="card"><h3>Decoupling of long runs over time ${info("decoupling")}</h3><div class="chart" id="c-decot"></div></div>
+      </div>
+      <div class="grid g-21" style="margin-top:16px">
+        <div class="card"><h3>${t("Heat effect on your heart rate")} ${info("heat")}</h3><div class="chart" id="c-heat"></div></div>
+        <div class="card"><h3>${t("Your heat model")}</h3><div id="heat-txt" class="muted" style="font-size:14px;line-height:1.6"></div></div>
       </div>`;
+    const acc = await call<Row>("accuracy");
+    const hrow: Row | undefined = acc.heat[0];
+    if (hrow) {
+      const hd = JSON.parse(hrow.detail || "{}");
+      $("#heat-txt")!.innerHTML = `<p><b style="color:var(--cyan);font-size:22px">+${hrow.value.toFixed(2)} bpm/°C</b><br>${t("above")} ${hd.t0}°C (${t(hd.var === "dew_c" ? "dew point" : "air temperature")}), ${t("95% band")} ${hrow.lo.toFixed(2)}–${hrow.hi.toFixed(2)}, ${hrow.n} ${t("segments")}.</p>
+        <p>${t("At 25°C your HR is about")} <b>+${(hrow.value * Math.max(0, 25 - hd.t0)).toFixed(0)} bpm</b> ${t("higher than at the same effort in cool weather; at 30°C about")} <b>+${(hrow.value * Math.max(0, 30 - hd.t0)).toFixed(0)} bpm</b>.</p>
+        <p>${t("HR-based estimates (efficiency, LT2 HR, zones, physiological predictions) now use HR corrected to cool conditions, so summer runs no longer look worse than they were.")}</p>`;
+      const bins: Row[] = hd.by_temp ?? [];
+      chart($("#c-heat"), {
+        tooltip: { trigger: "axis", valueFormatter: (v: number) => (v > 0 ? "+" : "") + v.toFixed(1) + " bpm" },
+        xAxis: { type: "category", data: bins.map((b) => b.bin.replace(/[(\]]/g, "").replace(", ", "–") + "°C") }, yAxis: { type: "value", name: "bpm" },
+        series: [{ type: "bar", barMaxWidth: 34, data: bins.map((b) => ({ value: b.mean, itemStyle: { color: b.mean > 0 ? C.coral : C.cyan, borderRadius: 4 } })),
+          label: { show: true, position: "top", color: C.text2, formatter: (p: any) => `n=${bins[p.dataIndex].n}` } }],
+      });
+    } else {
+      $("#heat-txt")!.textContent = t("Not enough runs with weather data yet.");
+    }
     const model = cs ? mm.filter((r) => r.duration_s >= 120 && r.duration_s <= 3600).map((r) => [r.duration_s, minkm(cs + dp / r.duration_s)]) : [];
     const fmtDur = (v: number) => (v < 60 ? `${v}s` : v < 3600 ? `${Math.round(v / 60)}m` : `${(v / 3600).toFixed(1)}h`);
     chart($("#c-mm"), {
@@ -949,6 +986,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
     const mmRows = await call<Row[]>("mean_max");
     const seg = await call<Row[]>("segments", { days: 60 });
     const ld = await call<Row>("load");
+    const acc = await call<Row>("accuracy");
     const G = (key: string) => (pd.garmin as Row[]).filter((g) => g.metric === `race_pred_${key}_s`);
     const L = (m: string) => latest[m];
     const r = L(`pred_${k}_s`), a = L(`pred_cs_${k}_s`), b = L(`pred_hr_${k}_s`);
@@ -1011,6 +1049,20 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
       <div class="card"><h3>${t("Your HR–pace relation and the race point")}</h3><div class="chart tall" id="c-phys"></div>
         <p class="note">${t("Steady segments from the last 60 days. The line is your personal HR–pace fit; the marker is the predicted race pace with the HR expected at the start and late in the race.")}</p></div>
 
+      <div class="section-title">${t("Track record: past predictions vs your races")} ${info("backtest")}</div>
+      <div class="card">${(acc.backtest as Row[]).length ? `
+        <div class="chips" style="margin-bottom:12px">
+          <span class="chip">${t("races")} <b>${acc.backtest.length}</b></span>
+          <span class="chip">${t("inside the band")} <b>${acc.backtest.filter((b: Row) => b.inside).length}/${acc.backtest.length}</b></span>
+          <span class="chip">${t("median error")} <b>${median(acc.backtest.map((b: Row) => Math.abs(b.err_pct))).toFixed(1)}%</b></span>
+          ${acc.backtest.filter((b: Row) => b.dist_key === k).length ? `<span class="chip">${t(label)}: ${t("bias")} <b>${(acc.backtest.filter((b: Row) => b.dist_key === k).reduce((s2: number, b: Row) => s2 + b.err_pct, 0) / acc.backtest.filter((b: Row) => b.dist_key === k).length).toFixed(1)}%</b></span>` : ""}
+        </div>
+        <div class="grid g-21"><div class="chart" id="c-bt"></div>
+        <div class="table-wrap"><table><thead><tr><th>${t("Date")}</th><th>${t("Race")}</th><th class="num">${t("Actual")}</th><th class="num">Pulse</th><th class="num">${t("error")}</th><th class="num">Garmin</th></tr></thead>
+          <tbody>${(acc.backtest as Row[]).slice().reverse().map((b) => `<tr class="click" data-act="${b.activity_id}"><td>${b.date}</td><td>${t(RACES.find((r) => r[0] === b.dist_key)?.[1] ?? b.dist_key)}</td><td class="num">${hms(b.actual_s)}</td><td class="num">${hms(b.pred_s)}</td><td class="num"><span class="flag ${b.inside ? "good" : "warn"}">${b.err_pct > 0 ? "+" : ""}${b.err_pct.toFixed(1)}%</span></td><td class="num">${hms(b.garmin_s)}</td></tr>`).join("")}</tbody></table></div></div>
+        <p class="note">${t("Negative error = the prediction was faster than the race. The prediction shown is the one Pulse would have displayed the week before. A race that wasn't all-out (e.g. run for fun or right after another race) can be marked 'Not a race' on its activity page.")}</p>`
+      : `<div class="empty">${t("No recognised races yet. Mark one on its activity page.")}</div>`}</div>
+
       <div class="section-title">${t("Race-pace work in training")}</div>
       <div class="card"><h3>${t("Laps within ±10 s/km of")} ${paceS(tgt)} /km · ${t("last 120 days")}</h3>
         ${sessions.length ? `<div class="table-wrap"><table><thead><tr><th>${t("Date")}</th><th>${t("Run")}</th><th class="num">${t("km at pace")}</th><th class="num">${t("Pace")}</th><th class="num">${t("from km")}</th><th class="num">${t("Avg HR")}</th><th class="num">${t("HR first → last lap")}</th></tr></thead>
@@ -1026,6 +1078,21 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
         </div><div class="chart short" id="c-pdur"></div></div>` : ""}`;
 
     el.querySelectorAll<HTMLElement>("[data-race]").forEach((c) => c.addEventListener("click", () => go("predictions", c.dataset.race)));
+    el.querySelectorAll<HTMLElement>("tr[data-act]").forEach((tr2) => tr2.addEventListener("click", () => go("activity", Number(tr2.dataset.act))));
+    if ((acc.backtest as Row[]).length) {
+      const bt: Row[] = acc.backtest;
+      chart($("#c-bt"), {
+        tooltip: { trigger: "item", formatter: (p: any) => `${p.data[2]} · ${p.data[3]}<br>${p.seriesName}: ${p.data[1] > 0 ? "+" : ""}${p.data[1].toFixed(1)}%` },
+        legend: { top: 0, right: 0 }, grid: { top: 36, left: 50 },
+        xAxis: { type: "time" }, yAxis: { type: "value", name: t("error") + " %", axisLabel: { formatter: "{value}%" } },
+        series: [
+          { name: "Pulse", type: "scatter", symbolSize: 14, data: bt.map((b) => [b.date, b.err_pct, b.date, b.dist_key]), itemStyle: { color: C.cyan, shadowBlur: 10, shadowColor: C.cyan },
+            markArea: { silent: true, data: [[{ yAxis: -3, itemStyle: { color: "rgba(74,222,128,0.07)" } }, { yAxis: 3 }]] },
+            markLine: { symbol: "none", silent: true, lineStyle: { color: C.text3 }, data: [{ yAxis: 0 }] } },
+          { name: "Garmin", type: "scatter", symbolSize: 9, data: bt.filter((b) => b.garmin_s).map((b) => [b.date, (b.garmin_s - b.actual_s) / b.actual_s * 100, b.date, b.dist_key]), itemStyle: { color: C.amber } },
+        ],
+      });
+    }
 
     // models compared: dot + whisker per model
     const mrows = [
@@ -1322,6 +1389,13 @@ const FLAG_TEXT: Record<string, string> = {
   load_spike: "Acute load spike (ACWR > 1.5)",
 };
 let bodyCache: Row | null = null;
+function calibChip() {
+  const c = (bodyCache?.stats as Row[] | undefined)?.find((x) => x.key === "recovery_calibration");
+  if (!c?.detail) return "";
+  const d = JSON.parse(c.detail);
+  return d.used ? `<div class="note">${t("Weights calibrated on")} ${d.n} ${t("of your runs")} (r = ${d.r.toFixed(2)}): ${t("resting HR weighs most, then sleep, then HRV.")}</div>`
+    : `<div class="note">${t("Default weights")} (${d.reason ?? ""}).</div>`;
+}
 async function readinessCard(date: string): Promise<string> {
   try { bodyCache = await call<Row>("body"); } catch { return ""; }
   const r: Row | undefined = (bodyCache!.daily as Row[]).find((x) => x.date === date);
@@ -1345,9 +1419,15 @@ async function readinessCard(date: string): Promise<string> {
         <span class="chip">${t("yesterday's load")} <b>${num(r.load_prev)}</b>${heavy != null ? ` (${heavy.toFixed(1)}× ${t("your daily average")})` : ""}</span>
         <span class="chip">${t("Form (TSB)")} <b>${r.tsb != null ? (r.tsb > 0 ? "+" : "") + num(r.tsb) : "–"}</b> ${r.tsb != null ? tsbLabel(r.tsb) : ""}</span>
       </div>
+      ${calibChip()}
       <div class="advice ${legs || r.readiness < 45 ? "warn" : "good"}">${advice}</div>
       ${flags.length ? `<div class="flags">${flags.map((f) => `<div class="flag bad">⚠ ${t(FLAG_TEXT[f] ?? f)}</div>`).join("")}</div>` : ""}
     </div></div>`;
+}
+
+function median(a: number[]) {
+  const s2 = [...a].sort((x, y) => x - y);
+  return s2.length ? (s2.length % 2 ? s2[(s2.length - 1) / 2] : (s2[s2.length / 2 - 1] + s2[s2.length / 2]) / 2) : 0;
 }
 
 function decoFlag(v?: number | null) {
