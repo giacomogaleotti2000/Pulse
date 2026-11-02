@@ -200,6 +200,8 @@ def sync_activity(g: Garmin, act: dict) -> bool:
     if not fit_path.exists():
         try:
             blob = g.download_activity(aid, dl_fmt=Garmin.ActivityDownloadFormat.ORIGINAL)
+            if isinstance(blob, str):
+                blob = blob.encode("latin-1")
             time.sleep(THROTTLE_S)
             if blob[:2] == b"PK":
                 with zipfile.ZipFile(io.BytesIO(blob)) as z:

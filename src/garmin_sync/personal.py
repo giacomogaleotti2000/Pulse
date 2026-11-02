@@ -43,7 +43,8 @@ class PersonalClient:
 
     def _get(self, path: str, params: dict | None = None, raw: bool = False) -> Any:
         for attempt in range(4):
-            r = self._s.get(BASE + path, params=params, timeout=60)
+            headers = {"Accept": "*/*"} if raw else None
+            r = self._s.get(BASE + path, params=params, headers=headers, timeout=60)
             if r.status_code == 429:
                 from garminconnect import GarminConnectTooManyRequestsError
 
@@ -132,11 +133,21 @@ class Hybrid:
         self.personal, self.unofficial = personal, unofficial
 
     def __getattr__(self, name: str):
-        for backend in (self.personal, self.unofficial):
-            if backend is not None and hasattr(backend, name):
-                return getattr(backend, name)
+        backends = [getattr(b, name) for b in (self.personal, self.unofficial) if b is not None and hasattr(b, name)]
+        if not backends:
+            def missing(*a, **k):
+                raise NotSupported(name)
+            return missing
 
-        def missing(*a, **k):
-            raise NotSupported(name)
+        def call(*a, **k):
+            from garminconnect import GarminConnectTooManyRequestsError
 
-        return missing
+            for i, fn in enumerate(backends):
+                try:
+                    return fn(*a, **k)
+                except GarminConnectTooManyRequestsError:
+                    raise
+                except Exception:
+                    if i == len(backends) - 1:
+                        raise
+        return call
