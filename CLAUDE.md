@@ -1,0 +1,18 @@
+# Running data project
+
+Giacomo is an experienced runner preparing for a marathon on **2026-11-27**.
+This repo syncs his Garmin data locally (see README.md).
+
+## Secrets: hard rules
+- Garmin OAuth tokens live only in macOS Keychain (service `garmin-sync`, account `oauth-tokens`).
+- Never read them: no `security find-generic-password`, `keyring get`, or code that prints
+  `keyring.get_password`. Never run `garmin-sync login` (Giacomo runs it himself).
+- `garmin-sync status` is safe (prints only expiry). `garmin-sync sync` is safe to run.
+
+## Training analysis: where to look
+1. `analysis/summary.md`: snapshot (countdown, last 12 weeks, last 14 runs, latest physiology).
+2. `analysis/weekly.csv`, `runs.csv`, `daily.csv`, `metrics.csv`, `laps_recent.csv` (see `analysis/README.md`).
+3. Per-second streams: `sqlite3 data/garmin.db` table `samples` (activity_id, t_s, hr, speed_mps, cadence_spm, altitude_m, power_w, lat/lon...).
+4. Anything else: raw Garmin JSON under `data/raw/`.
+
+Refresh with `uv run garmin-sync sync` (network) or `uv run garmin-sync build` (offline).

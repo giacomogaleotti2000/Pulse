@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+# Synced personal data stays local
+data/
+analysis/
+# Never commit secrets
+.env
+*.token
+.garminconnect/

@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(security find-generic-password:*)",
+      "Bash(security find-internet-password:*)",
+      "Bash(security dump-keychain:*)",
+      "Bash(security export:*)",
+      "Bash(keyring get:*)",
+      "Bash(uv run keyring get:*)",
+      "Bash(uv run garmin-sync login:*)",
+      "Bash(garmin-sync login:*)",
+      "Read(~/.garminconnect/**)",
+      "Read(~/Library/Keychains/**)",
+      "Read(**/.env)"
+    ]
+  }
+}
