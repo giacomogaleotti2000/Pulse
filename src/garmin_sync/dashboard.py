@@ -116,14 +116,14 @@ with tab_ours:
             k[2].metric("Critical power", f"{val('cp_w'):.0f} W", delta=f"{val('cp_w') - val('garmin_ftp_w'):+.0f} vs Garmin FTP" if val("garmin_ftp_w") else None, delta_color="off")
         if val("dprime_m"):
             k[3].metric("D′", f"{val('dprime_m'):.0f} m", help="Distance you can cover above CS before exhaustion")
-        if val("speed_at_145"):
-            k[4].metric("Pace @145 bpm", f"{_pace(1000 / val('speed_at_145'))} /km", help="Efficiency: GAP pace at a fixed HR")
+        if val("speed_at_ref_hr"):
+            k[4].metric(f"Pace @{val('ref_hr'):.0f} bpm", f"{_pace(1000 / val('speed_at_ref_hr'))} /km", help="Efficiency: GAP pace at a fixed HR")
 
         pace_min = lambda v: 1000 / v / 60
         a, b = st.columns(2)
         a.plotly_chart(band_chart(series("cs_mps"), "Critical speed (min/km, GAP)", pace_min, reverse=True), use_container_width=True)
         b.plotly_chart(band_chart(series("lt2_hr"), "LT2 heart rate", ref=series("garmin_lthr"), ref_name="Garmin LTHR"), use_container_width=True)
-        a.plotly_chart(band_chart(series("speed_at_145"), "Pace at 145 bpm (efficiency)", pace_min, color=AQUA, reverse=True), use_container_width=True)
+        a.plotly_chart(band_chart(series("speed_at_ref_hr"), "Pace at reference HR (efficiency)", pace_min, color=AQUA, reverse=True), use_container_width=True)
         b.plotly_chart(band_chart(series("cp_w"), "Critical power (W)", ref=series("garmin_ftp_w"), ref_name="Garmin FTP"), use_container_width=True)
 
         st.subheader("Personal zones")

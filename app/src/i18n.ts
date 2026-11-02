@@ -43,7 +43,7 @@ const IT: Record<string, string> = {
   "Race predictions": "Previsioni gara", Training: "Allenamento", "Recent runs": "Corse recenti", Evidence: "Evidenze",
   "Weekly running volume": "Volume settimanale di corsa", "Intensity distribution, last 8 weeks": "Distribuzione dell'intensità, ultime 8 settimane",
   "Critical speed over time": "Velocità critica nel tempo", "LT2 heart rate vs Garmin LTHR": "FC a LT2 vs LTHR Garmin",
-  "Critical power vs Garmin FTP": "Potenza critica vs FTP Garmin", "Pace at 145 bpm": "Passo a 145 bpm",
+  "Critical power vs Garmin FTP": "Potenza critica vs FTP Garmin", "Pace at": "Passo a",
   "HR vs GAP pace · steady segments, 60 days": "FC vs passo GAP · segmenti costanti, 60 giorni",
   "Long runs · decoupling vs HR": "Lunghi · decoupling vs FC", "DFA-α1 vs HR · last 30 days": "DFA-α1 vs FC · ultimi 30 giorni",
   "Personal zones": "Zone personali", "How these differ from Garmin's": "Differenze rispetto a Garmin", "Marathon pacing context": "Contesto per il passo maratona",
@@ -54,7 +54,7 @@ const IT: Record<string, string> = {
   "Efficiency factor per steady run": "Fattore di efficienza per corsa costante", "Decoupling of long runs over time": "Decoupling dei lunghi nel tempo",
   // KPI labels
   "Critical speed": "Velocità critica", "Critical speed · LT2": "Velocità critica · LT2", "LT2 heart rate": "FC a LT2", "LT1 heart rate": "FC a LT1",
-  "Critical power": "Potenza critica", "Pace @ 145 bpm": "Passo a 145 bpm", "D′ reserve": "Riserva D′", "HRV last night": "HRV stanotte",
+  "Critical power": "Potenza critica", "Pace @": "Passo a", "D′ reserve": "Riserva D′", "HRV last night": "HRV stanotte",
   "Resting HR": "FC a riposo", "VO2max (Garmin)": "VO2max (Garmin)", "Efficiency (28d)": "Efficienza (28 g)", "HRV thresholds": "Soglie HRV",
   Distance: "Distanza", "Moving time": "Tempo in movimento", "Pace / GAP": "Passo / GAP", "Heart rate": "Frequenza cardiaca", Decoupling: "Decoupling",
   "5K": "5 km", "10K": "10 km", "Half marathon": "Mezza maratona", performance: "prestazione", physiological: "fisiologico",
@@ -85,8 +85,8 @@ const IT: Record<string, string> = {
   "Threshold: tempo, cruise intervals. Raises CS directly.": "Soglia: tempo run, intervalli a soglia. Alza direttamente la CS.",
   "Above CS: VO2max intervals and race surges. Spends D′.": "Sopra CS: intervalli al VO2max e cambi di ritmo. Consuma D′.",
   "Z1 Recovery": "Z1 Recupero", "Z2 Endurance": "Z2 Fondo", "Z3 Steady / marathon": "Z3 Medio / maratona", "Z4 Threshold": "Z4 Soglia", "Z5 VO2 / severe": "Z5 VO2 / severo",
-  "Your watch uses % of max HR (zone tops 93/111/130/148/167 bpm). Pulse anchors zones to critical speed, the physiological boundary measured from your own maximal efforts, then converts pace to HR with your personal HR-pace relation. For threshold work, that difference can put a session in the wrong domain.":
-    "Il tuo orologio usa la % della FC max (limiti superiori 93/111/130/148/167 bpm). Pulse ancora le zone alla velocità critica, il confine fisiologico misurato dai tuoi sforzi massimali, poi converte il passo in FC con la tua relazione FC-passo personale. Per il lavoro a soglia questa differenza può collocare una seduta nel dominio sbagliato.",
+  "Garmin watches usually set zones as % of max HR. Pulse anchors zones to critical speed, the physiological boundary measured from your own maximal efforts, then converts pace to HR with your personal HR-pace relation. For threshold work, that difference can put a session in the wrong domain.":
+    "Gli orologi Garmin di solito impostano le zone in % della FC max. Pulse ancora le zone alla velocità critica, il confine fisiologico misurato dai tuoi sforzi massimali, poi converte il passo in FC con la tua relazione FC-passo personale. Per il lavoro a soglia questa differenza può collocare una seduta nel dominio sbagliato.",
   "As a rule of thumb, 5K is raced above CS (Z5), 10K close to CS (Z4), the half marathon around 93–96% of CS and the marathon around 85–93% (Z3), lower with less durability. Your race predictions on Overview turn this into times.":
     "Indicativamente, i 5 km si corrono sopra la CS (Z5), i 10 km vicino alla CS (Z4), la mezza intorno al 93–96% della CS e la maratona intorno all'85–93% (Z3), meno con minore durabilità. Le previsioni gara nella Panoramica traducono tutto questo in tempi.",
   // chart series

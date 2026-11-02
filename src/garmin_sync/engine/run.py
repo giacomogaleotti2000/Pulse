@@ -17,7 +17,12 @@ from . import models as M
 log = logging.getLogger("garmin_sync")
 
 FEATURE_VERSION = 2
-FIXED_HR = 145  # pace at this HR is tracked as an efficiency trend
+def reference_hr(rf: pd.DataFrame) -> float | None:
+    """Personal reference HR for the efficiency trend: the median average HR of the athlete's
+    steady runs (> 30 min) over their whole history, rounded to 5 bpm. Fixed across the history
+    so the trend compares like with like, but different for every athlete."""
+    w = rf[(rf["gap_cv"] < 0.10) & (rf["dur_s"] > 1800)]["avg_hr"].dropna()
+    return float(5 * round(w.median() / 5)) if len(w) >= 5 else None
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS run_features (
@@ -114,6 +119,7 @@ def compute_estimates(con: sqlite3.Connection, step_days: int = 7) -> int:
     if mm.empty:
         return 0
     max_hr = observed_max_hr(con)
+    ref_hr = reference_hr(rf)
     first = date.fromisoformat(mm["date"].min()) + timedelta(days=42)
     today = date.today()
     days = []
@@ -179,9 +185,10 @@ def compute_estimates(con: sqlite3.Connection, step_days: int = 7) -> int:
         if hrfit:
             _put(rows, ds, "hr_speed_slope", hrfit["b"], n=hrfit["n"], method="bpm per m/s, steady segments 60d",
                  det=M.detail({"a": hrfit["a"], "b": hrfit["b"], "r2": hrfit["r2"]}))
-            v, lo, hi = M.speed_at(hrfit, FIXED_HR)
-            if hrfit["x_range"][0] * 0.9 <= v <= hrfit["x_range"][1] * 1.1:
-                _put(rows, ds, f"speed_at_{FIXED_HR}", v, lo, hi, hrfit["n"], f"GAP speed at {FIXED_HR} bpm from HR-speed fit")
+            v, lo, hi = M.speed_at(hrfit, ref_hr) if ref_hr else (None, None, None)
+            if v and hrfit["x_range"][0] * 0.9 <= v <= hrfit["x_range"][1] * 1.1:
+                _put(rows, ds, "speed_at_ref_hr", v, lo, hi, hrfit["n"], f"GAP speed at your reference HR ({ref_hr:.0f} bpm) from HR-speed fit")
+                _put(rows, ds, "ref_hr", ref_hr, method="median HR of your steady runs > 30 min, rounded to 5 bpm")
             if cs:
                 v, lo, hi = M.hr_at(hrfit, cs["cs"])
                 _put(rows, ds, "lt2_hr_fit", v, lo, hi, hrfit["n"], "HR at CS extrapolated from HR-speed fit")

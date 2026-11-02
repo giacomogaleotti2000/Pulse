@@ -160,7 +160,7 @@ function nowText(id: string): string | undefined {
     lt2_hr: [line("lt2_hr", (v) => num(v) + " bpm"), line("lt2_hr_fit", (v) => num(v) + " bpm"), line("garmin_lthr", (v) => num(v) + " bpm")].join("\n\n"),
     lt1: line("lt1_hr", (v) => num(v) + " bpm"),
     hrvt: [line("hrvt1_hr", (v) => num(v) + " bpm"), line("hrvt2_hr", (v) => num(v) + " bpm")].filter(Boolean).join("\n\n") || "No beat-to-beat data yet.",
-    pace145: line("speed_at_145", (v) => pace(v) + " /km"),
+    pace145: [line("speed_at_ref_hr", (v) => pace(v) + " /km"), line("ref_hr", (v) => num(v) + " bpm")].join("\n\n"),
     ef: line("ef_28d", (v) => (v * 60).toFixed(2) + " m/min per bpm"),
     race: ["5k", "10k", "half", "marathon"].map((k) => [line(`pred_${k}_s`, (v) => hms(v)), line(`pred_cs_${k}_s`, (v) => hms(v)), line(`pred_hr_${k}_s`, (v) => hms(v))].join("\n")).join("\n\n"),
   };
@@ -253,7 +253,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
         ${kpi("Critical speed", pace(L("cs_mps")), "/km", latest.cs_mps ? `band ${pace(latest.cs_mps.lo)}–${pace(latest.cs_mps.hi)}` : "", "cs", true)}
         ${kpi("LT2 heart rate", num(L("lt2_hr")), "bpm", `Garmin LTHR ${num(L("garmin_lthr"))}`, "lt2_hr", false, L("lt2_hr") && L("garmin_lthr") ? `${L("lt2_hr") - L("garmin_lthr") > 0 ? "+" : ""}${num(L("lt2_hr") - L("garmin_lthr"))} vs Garmin` : undefined)}
         ${kpi("Critical power", num(L("cp_w")), "W", `Garmin FTP ${num(L("garmin_ftp_w"))} W`, "cp")}
-        ${kpi("Pace @ 145 bpm", pace(L("speed_at_145")), "/km", "aerobic efficiency", "pace145")}
+        ${kpi(`${t("Pace @")} ${num(L("ref_hr"))} bpm`, pace(L("speed_at_ref_hr")), "/km", "aerobic efficiency", "pace145")}
         ${kpi("D′ reserve", num(L("dprime_m")), "m", "distance above CS", "dprime")}
       </div>
       <div class="grid g-4" style="margin-top:16px">
@@ -317,7 +317,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
         <div class="card"><h3>Critical speed over time ${info("cs")}</h3><div class="chart" id="c-cs"></div></div>
         <div class="card"><h3>LT2 heart rate vs Garmin LTHR ${info("lt2_hr")}</h3><div class="chart" id="c-lt2"></div></div>
         <div class="card"><h3>Critical power vs Garmin FTP ${info("cp")}</h3><div class="chart" id="c-cp"></div></div>
-        <div class="card"><h3>Pace at 145 bpm ${info("pace145")}</h3><div class="chart" id="c-p145"></div></div>
+        <div class="card"><h3>${t("Pace at")} ${num(L("ref_hr")?.value)} bpm ${info("pace145")}</h3><div class="chart" id="c-p145"></div></div>
       </div>
       <div class="section-title">Evidence</div>
       <div class="grid g-2">
@@ -344,7 +344,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
     tsChart("#c-cs", series(est, "cs_mps", minkm), C.cyan, { inverse: true, fmt: minLabel });
     tsChart("#c-lt2", series(est, "lt2_hr"), C.violet, { ref: series(est, "garmin_lthr"), refName: "Garmin LTHR" });
     tsChart("#c-cp", series(est, "cp_w"), C.green, { ref: series(est, "garmin_ftp_w"), refName: "Garmin FTP" });
-    tsChart("#c-p145", series(est, "speed_at_145", minkm), C.cyan, { inverse: true, fmt: minLabel });
+    tsChart("#c-p145", series(est, "speed_at_ref_hr", minkm), C.cyan, { inverse: true, fmt: minLabel });
 
     const cs = L("cs_mps")?.value;
     chart($("#c-hrpace"), {
@@ -397,7 +397,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
         }).join("")}</div>` : `<div class="empty">Zones appear after the models run.</div>`}
       </div>
       <div class="grid g-2" style="margin-top:16px">
-        <div class="card"><h3>How these differ from Garmin's</h3><p style="color:var(--text-2);line-height:1.6;font-size:14px;margin:0">Your watch uses % of max HR (zone tops 93/111/130/148/167 bpm). Pulse anchors zones to critical speed, the physiological boundary measured from your own maximal efforts, then converts pace to HR with your personal HR-pace relation. For threshold work, that difference can put a session in the wrong domain.</p></div>
+        <div class="card"><h3>How these differ from Garmin's</h3><p style="color:var(--text-2);line-height:1.6;font-size:14px;margin:0">Garmin watches usually set zones as % of max HR. Pulse anchors zones to critical speed, the physiological boundary measured from your own maximal efforts, then converts pace to HR with your personal HR-pace relation. For threshold work, that difference can put a session in the wrong domain.</p></div>
         <div class="card"><h3>Race pacing context</h3><p style="color:var(--text-2);line-height:1.6;font-size:14px;margin:0">As a rule of thumb, 5K is raced above CS (Z5), 10K close to CS (Z4), the half marathon around 93–96% of CS and the marathon around 85–93% (Z3), lower with less durability. Your race predictions on Overview turn this into times.</p></div>
       </div>`;
   },

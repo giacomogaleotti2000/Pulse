@@ -113,12 +113,15 @@ export const DOCS: Record<string, MetricDoc> = {
   },
   pace145: {
     id: "pace145",
-    name: "Pace at 145 bpm",
-    short: "Aerobic efficiency trend at a fixed heart rate.",
+    name: "Pace at your reference heart rate",
+    short: "Aerobic efficiency trend at a fixed, personal heart rate.",
     represents:
-      "How fast you run (grade-adjusted) at a fixed HR. If it gets faster, aerobic fitness is improving independently of any Garmin VO2max estimate.",
-    computed: ["Solved from the robust linear HR-vs-GAP fit on steady segments of the last 60 days, recomputed weekly."],
-    formula: "speed = (145 − a) / b,  from HR = a + b × GAP",
+      "How fast you run (grade-adjusted) at the same heart rate over time. If it gets faster, aerobic fitness is improving, independently of any Garmin VO2max estimate. The reference heart rate is personal: your typical steady-run effort.",
+    computed: [
+      "Reference HR = the median average HR of all your steady runs longer than 30 minutes, rounded to 5 bpm. It stays the same across your history, so weeks are comparable, but it differs between athletes.",
+      "Each week, the pace at that HR is solved from the robust linear HR-vs-GAP fit on steady segments of the previous 60 days.",
+    ],
+    formula: "speed = (HR_ref − a) / b,  from HR = a + b × GAP",
     confidence: "Bootstrap 95% band. Heat and fatigue shift HR, so read the trend, not a single week.",
   },
   ef: {

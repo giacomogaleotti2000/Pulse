@@ -88,11 +88,15 @@ export const DOCS_IT: Record<string, Partial<MetricDoc>> = {
     garmin: "Le zone Garmin sono di solito in % della FC max, impostate sull'orologio.",
   },
   pace145: {
-    name: "Passo a 145 bpm",
-    short: "Andamento dell'efficienza aerobica a frequenza cardiaca fissa.",
-    represents: "Quanto corri veloce (corretto per la pendenza) a FC fissa. Se migliora, la forma aerobica sta crescendo, indipendentemente dalla stima VO2max di Garmin.",
-    computed: ["Ricavato dalla regressione lineare robusta FC-GAP sui segmenti costanti degli ultimi 60 giorni, ricalcolata ogni settimana."],
-    formula: "velocità = (145 − a) / b,  da FC = a + b × GAP",
+    name: "Passo alla tua FC di riferimento",
+    short: "Andamento dell'efficienza aerobica a una frequenza cardiaca fissa e personale.",
+    represents:
+      "Quanto corri veloce (corretto per la pendenza) alla stessa frequenza cardiaca nel tempo. Se migliora, la forma aerobica sta crescendo, indipendentemente dalla stima VO2max di Garmin. La FC di riferimento è personale: il tuo sforzo tipico nelle corse costanti.",
+    computed: [
+      "FC di riferimento = la mediana della FC media di tutte le tue corse costanti oltre i 30 minuti, arrotondata a 5 bpm. Resta la stessa su tutta la tua storia, così le settimane sono confrontabili, ma cambia da atleta ad atleta.",
+      "Ogni settimana il passo a quella FC si ricava dalla regressione lineare robusta FC-GAP sui segmenti costanti dei 60 giorni precedenti.",
+    ],
+    formula: "velocità = (FC_rif − a) / b,  da FC = a + b × GAP",
     confidence: "Banda bootstrap al 95%. Caldo e fatica spostano la FC: guarda la tendenza, non la singola settimana.",
   },
   ef: {
