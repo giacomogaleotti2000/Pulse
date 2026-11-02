@@ -263,3 +263,6 @@ ul.wl li { margin-bottom: 6px; }
 .prof-head h3.sub { margin: 0; }
 
 .evbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: -8px 0 16px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); font-size: 13px; color: var(--text-2); }
+
+.hist-ctl { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 14px 0 6px; flex-wrap: wrap; }
+.ranges.smooth span.on { color: var(--violet); border-color: rgba(139, 124, 255, 0.5); background: rgba(139, 124, 255, 0.1); }

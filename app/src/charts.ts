@@ -38,6 +38,11 @@ const live: echarts.ECharts[] = [];
 export function chart(el: HTMLElement | null, option: echarts.EChartsCoreOption): echarts.ECharts | null {
   if (!el) return null;
   const c = echarts.init(el, "pulse", { renderer: "canvas" });
+  // keep helper series (confidence/variability bands) out of legends
+  const o: any = option;
+  if (o.legend && !Array.isArray(o.legend) && !o.legend.data && Array.isArray(o.series)) {
+    o.legend = { ...o.legend, data: o.series.map((x: any) => x.name).filter((n: any) => n && !String(n).startsWith("sd_") && !String(n).startsWith("band")) };
+  }
   c.setOption({ animationDuration: 700, animationEasing: "cubicOut", ...option });
   live.push(c);
   return c;

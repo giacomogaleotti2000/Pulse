@@ -201,6 +201,9 @@ const IT: Record<string, string> = {
   "Not enough runs with weather data yet.": "Non ci sono ancora abbastanza corse con dati meteo.",
   "Weights calibrated on": "Pesi calibrati su", "of your runs": "tue corse", "resting HR weighs most, then sleep, then HRV.": "la FC a riposo pesa di più, poi il sonno, poi l'HRV.",
   "Default weights": "Pesi predefiniti",
+  // smoothing
+  Raw: "Grezzo", "7-day avg": "Media 7 g", "30-day avg": "Media 30 g", "Variability ±1 SD (30 d)": "Variabilità ±1 DS (30 g)", "7 d": "7 g", "30 d": "30 g",
+  "variability (CV)": "variabilità (CV)", "Coefficient of variation: standard deviation / mean": "Coefficiente di variazione: deviazione standard / media",
   // history panel
   min: "min", max: "max", "change in period": "variazione nel periodo", "How it is computed": "Come si calcola", "Open page": "Apri pagina", All: "Tutto",
   "Pace at your reference heart rate": "Passo alla tua FC di riferimento",

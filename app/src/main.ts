@@ -170,6 +170,58 @@ function confBadge(metric: string) {
   const cls = c.level === "high" ? "good" : c.level === "medium" ? "warn" : "bad";
   return `<span class="flag ${cls} conf" data-conf="${metric}" title="${t("Open trainings that improve this estimate")}">${t(c.level === "high" ? "accurate" : c.level === "medium" ? "medium confidence" : "low confidence")} ›</span>`;
 }
+
+// ---------------------------------------------------------------- smoothing (calendar-day rolling windows)
+type Smooth = { raw: boolean; m7: boolean; m30: boolean; sd: boolean };
+let SM: Smooth = (() => { try { return { raw: true, m7: true, m30: false, sd: false, ...JSON.parse(localStorage.getItem("pulse.smooth") || "{}") }; } catch { return { raw: true, m7: true, m30: false, sd: false }; } })();
+function saveSmooth() { try { localStorage.setItem("pulse.smooth", JSON.stringify(SM)); } catch {} }
+const DAY = 86400000;
+/** Rolling mean (and SD) over the previous `days` calendar days, at each point. Needs >= half the window filled. */
+function rolling(pts: [string, number | null][], days: number): { mean: [string, number | null][]; sd: [string, number | null][] } {
+  const xs = pts.filter((p): p is [string, number] => p[1] != null && !Number.isNaN(p[1])).map(([d, v]) => [Date.parse(d), v] as [number, number]);
+  const mean: [string, number | null][] = [], sd: [string, number | null][] = [];
+  let lo = 0;
+  for (let i = 0; i < xs.length; i++) {
+    while (xs[lo][0] <= xs[i][0] - days * DAY) lo++;
+    const w = xs.slice(lo, i + 1).map((x) => x[1]);
+    const ok = days <= 1 || w.length >= Math.max(2, Math.floor(days * 0.5 * Math.min(1, xs.length / Math.max(1, (xs.at(-1)![0] - xs[0][0]) / DAY))));
+    const m = w.reduce((a, b) => a + b, 0) / w.length;
+    const v = Math.sqrt(w.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, w.length - 1));
+    const d = new Date(xs[i][0]).toISOString().slice(0, 10);
+    mean.push([d, ok ? m : null]);
+    sd.push([d, ok && w.length > 2 ? v : null]);
+  }
+  return { mean, sd };
+}
+function smoothBar(onChange: () => void, id: string, weekly = false) {
+  const opts: [keyof Smooth, string][] = [["raw", "Raw"], ...(weekly ? [] : [["m7", "7-day avg"]] as [keyof Smooth, string][]), ["m30", "30-day avg"], ["sd", "Variability ±1 SD (30 d)"]];
+  setTimeout(() => {
+    document.querySelectorAll<HTMLElement>(`#${id} [data-sm]`).forEach((b) => b.addEventListener("click", () => {
+      const k = b.dataset.sm as keyof Smooth;
+      SM = { ...SM, [k]: !SM[k] };
+      if (!SM.raw && !SM.m7 && !SM.m30) SM.raw = true;
+      saveSmooth();
+      onChange();
+    }));
+  });
+  return `<div class="ranges smooth" id="${id}">${opts.map(([k, l]) => `<span data-sm="${k}" class="${SM[k] ? "on" : ""}">${t(l)}</span>`).join("")}</div>`;
+}
+/** Series set for one daily metric with the active smoothing options (category or time x-axis). */
+function smoothSeries(name: string, pts: [string, number | null][], color: string, extra: any = {}, weekly = false) {
+  const out: any[] = [];
+  const r30 = rolling(pts, 30);
+  if (SM.sd) {
+    const lo = r30.mean.map(([d, m], i) => [d, m == null || r30.sd[i][1] == null ? null : m - r30.sd[i][1]!]);
+    const hi = r30.mean.map(([d, m], i) => [d, m == null || r30.sd[i][1] == null ? null : m + r30.sd[i][1]!]);
+    out.push(...band("sd_" + name, lo, hi, color).map((x: any) => ({ ...x, ...extra, tooltip: { show: false } })));
+  }
+  if (SM.raw) out.push(SM.m7 || SM.m30 ? { name, type: "scatter", symbolSize: 4, data: pts, itemStyle: { color, opacity: 0.45 }, ...extra }
+    : glowLine(name, pts, color, false, { ...extra, showSymbol: pts.length < 60, symbolSize: 4 }));
+  if (SM.m7 && !weekly) out.push(glowLine(`${name} · ${t("7 d")}`, rolling(pts, 7).mean, color, false, { ...extra, smooth: 0.3 }));
+  if (SM.m30) out.push(glowLine(`${name} · ${t("30 d")}`, r30.mean, C.violet, false, { ...extra, smooth: 0.3, lineStyle: { width: 2.5, color: C.violet } }));
+  return out;
+}
+
 async function openHistory(key: string, range = 365) {
   const h = HIST[key];
   if (!h) return;
@@ -191,16 +243,21 @@ async function openHistory(key: string, range = 365) {
   const mean = vals.reduce((a, b) => a + b, 0) / (vals.length || 1);
   const d = h.doc ? (getLang() === "it" ? { ...DOCS[h.doc], ...DOCS_IT[h.doc] } : DOCS[h.doc]) : null;
   const R = [[90, "3M"], [180, "6M"], [365, "1Y"], [0, t("All")]] as [number, string][];
+  const weekly = h.src === "est";  // model estimates are weekly: a 7-day average adds nothing
+  const sdv = vals.length > 2 ? Math.sqrt(vals.reduce((a, b) => a + (b - mean) ** 2, 0) / (vals.length - 1)) : null;
+  const cv = sdv != null && mean ? Math.abs(sdv / mean) * 100 : null;
   $("#modal")!.className = "modal wide";
   $("#modal")!.innerHTML = `
     <div class="hist-head"><div><h2>${t(h.title)}</h2>${d ? `<div class="muted">${d.short}</div>` : ""}</div>
       <div class="hist-now">${last ? h.fmt(last.v) : "–"}<span>${last?.d ?? ""}</span></div></div>
-    <div class="ranges">${R.map(([n, l]) => `<span data-range="${n}" class="${n === range ? "on" : ""}">${l}</span>`).join("")}</div>
+    <div class="hist-ctl"><div class="ranges" style="margin:0">${R.map(([n, l]) => `<span data-range="${n}" class="${n === range ? "on" : ""}">${l}</span>`).join("")}</div>
+      ${smoothBar(() => openHistory(key, range), "sm-hist", weekly)}</div>
     <div class="chart" id="c-hist" style="height:320px"></div>
     <div class="chips">
       <span class="chip">${t("min")} <b>${vals.length ? h.fmt(Math.min(...vals)) : "–"}</b></span>
       <span class="chip">${t("max")} <b>${vals.length ? h.fmt(Math.max(...vals)) : "–"}</b></span>
       <span class="chip">${t("average")} <b>${vals.length ? h.fmt(mean) : "–"}</b></span>
+      <span class="chip" title="${t("Coefficient of variation: standard deviation / mean")}">${t("variability (CV)")} <b>${cv != null ? cv.toFixed(1) + "%" : "–"}</b></span>
       <span class="chip">${t("change in period")} <b>${first && last ? (last.v - first.v > 0 ? "+" : "") + (h.fmt(Math.abs(last.v - first.v)).replace(/^\\+/, "")) : "–"}</b>${first && last && last.v < first.v ? " ↓" : first && last && last.v > first.v ? " ↑" : ""}</span>
     </div>
     <div class="modal-actions">
@@ -211,12 +268,16 @@ async function openHistory(key: string, range = 365) {
   const hasBand = shown.some((p) => p.lo != null && p.hi != null);
   chart($("#c-hist"), {
     tooltip: { trigger: "axis", valueFormatter: (v: number) => (v == null ? "–" : h.fmt(v)) },
-    legend: ref.length ? { top: 0, right: 0, data: [t(h.title), h.refName] } : undefined, grid: { top: 30, left: 64 },
+    legend: { top: 0, right: 0, data: [t(h.title), `${t(h.title)} · ${t("7 d")}`, `${t(h.title)} · ${t("30 d")}`, ...(ref.length ? [h.refName] : [])] }, grid: { top: 30, left: 64 },
     xAxis: { type: "time" },
     yAxis: { type: "value", scale: true, inverse: !!h.inverse, axisLabel: { formatter: (v: number) => h.fmt(v).split(" ")[0] } },
     series: [
       ...(hasBand ? band("band", shown.map((p) => [p.d, p.lo == null || p.hi == null ? null : Math.min(p.lo, p.hi)]), shown.map((p) => [p.d, p.lo == null || p.hi == null ? null : Math.max(p.lo, p.hi)]), C.cyan) : []),
-      glowLine(t(h.title), shown.map((p) => [p.d, p.v]), C.cyan, !hasBand, { showSymbol: shown.length < 60, symbolSize: 4 }),
+      ...(() => {
+        // rolling windows are computed on the full history, then cut to the shown range
+        const all = smoothSeries(t(h.title), pts.map((p) => [p.d, p.v] as [string, number]), C.cyan, {}, weekly);
+        return all.map((ser: any) => ({ ...ser, data: (ser.data as any[]).filter((x) => x[0] >= cut) }));
+      })(),
       ...(ref.length ? [glowLine(h.refName!, ref.filter((r) => r[0] >= cut), C.amber, false, { lineStyle: { width: 1.5, type: "dashed", color: C.amber } })] : []),
     ],
   });
@@ -803,11 +864,14 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
       <div class="card" style="margin-top:16px"><h3>${t("24-hour timeline")}</h3>${hasDay ? `<div class="chart" id="c-day" style="height:420px"></div>` : `<div class="empty">${t("No intraday data for this day.")}</div>`}</div>
 
       <div class="section-title">${t("Trends")}</div>
+      <div style="margin:-6px 0 12px">${smoothBar(() => go("body", date), "sm-body")}</div>
       <div class="grid g-2">
         <div class="card"><h3>Overnight HRV ${info("hrv_night")}</h3><div class="chart" id="c-hrv"></div></div>
         <div class="card"><h3>${t("Sleeping heart rate")}</h3><div class="chart" id="c-shr"></div></div>
         <div class="card"><h3>Sleep stages</h3><div class="chart" id="c-sleep"></div></div>
-        <div class="card"><h3>Sleep score · body battery peak</h3><div class="chart" id="c-score"></div></div>
+        <div class="card"><h3>${t("Sleep score")}</h3><div class="chart" id="c-score"></div></div>
+        <div class="card"><h3>${t("Overnight recovery")} ${info("readiness")}</h3><div class="chart" id="c-rec"></div></div>
+        <div class="card"><h3>${t("Resting heart rate")} ${info("rhr")}</h3><div class="chart" id="c-rhr2"></div></div>
       </div>`;
 
     $("#prev")?.addEventListener("click", () => go("body", all[idx - 1]));
@@ -905,24 +969,31 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
     const dd = dly.map((x) => x.date);
     const xs = { type: "category", data: dd, axisLabel: { formatter: (v: string) => v.slice(5) } };
     const mark = { symbol: "none", lineStyle: { color: "rgba(56,232,255,0.45)", type: "dashed" }, label: { show: false }, data: [{ xAxis: date }] };
+    const P = (k: string) => dly.map((x) => [x.date, x[k] ?? null] as [string, number | null]);
+    const lg = { top: 0, right: 0, type: "scroll" as const, width: "70%" };
     chart($("#c-hrv"), {
-      tooltip: { trigger: "axis" }, legend: { top: 0, right: 0, data: [t("Last night"), t("7-day")] }, grid: { top: 36 }, xAxis: xs, yAxis: { type: "value", scale: true },
+      tooltip: { trigger: "axis" }, legend: lg, grid: { top: 36 }, xAxis: xs, yAxis: { type: "value", scale: true },
       series: [
         { type: "line", data: dly.map((x) => x.hrv_baseline_low), stack: "b", symbol: "none", lineStyle: { opacity: 0 }, tooltip: { show: false } },
         { type: "line", data: dly.map((x) => (x.hrv_baseline_high != null && x.hrv_baseline_low != null ? x.hrv_baseline_high - x.hrv_baseline_low : null)), stack: "b", symbol: "none", lineStyle: { opacity: 0 }, areaStyle: { color: "rgba(74,222,128,0.10)" }, tooltip: { show: false } },
-        { name: t("Last night"), type: "scatter", symbolSize: 5, data: dly.map((x) => x.hrv_last_night), itemStyle: { color: C.cyan }, markLine: mark },
-        glowLine(t("7-day"), dly.map((x) => x.hrv_weekly_avg), C.violet),
+        ...smoothSeries("HRV", P("hrv_last_night"), C.cyan, { markLine: mark }),
       ],
     });
-    chart($("#c-shr"), { tooltip: { trigger: "axis" }, legend: { top: 0, right: 0 }, grid: { top: 36 }, xAxis: xs, yAxis: { type: "value", scale: true },
-      series: [glowLine(t("lowest"), dly.map((x) => x.sleep_min_hr), C.coral, false, { markLine: mark }), glowLine(t("average"), dly.map((x) => x.sleep_avg_hr), C.amber), glowLine(t("resting"), dly.map((x) => x.resting_hr), C.violet)] });
+    chart($("#c-shr"), { tooltip: { trigger: "axis" }, legend: lg, grid: { top: 36 }, xAxis: xs, yAxis: { type: "value", scale: true },
+      series: [...smoothSeries(t("lowest"), P("sleep_min_hr"), C.coral, { markLine: mark }), glowLine(t("resting"), P("resting_hr"), C.amber, false, { lineStyle: { width: 1, color: C.amber, opacity: 0.6 } })] });
     chart($("#c-sleep"), {
       tooltip: { trigger: "axis", valueFormatter: (v: number) => `${v?.toFixed(1)} h` }, legend: { top: 0, right: 0 }, grid: { top: 36 }, xAxis: xs, yAxis: { type: "value" },
       series: [["Deep", "sleep_deep_s", "#4b6fa8"], ["Light", "sleep_light_s", C.cyan], ["REM", "sleep_rem_s", C.violet], ["Awake", "sleep_awake_s", C.amber]].map(([nm, k, c]) => ({
         name: t(nm), type: "bar", stack: "s", barMaxWidth: 8, data: dly.map((x) => (x[k] != null ? x[k] / 3600 : null)), itemStyle: { color: c } })),
     });
-    chart($("#c-score"), { tooltip: { trigger: "axis" }, legend: { top: 0, right: 0 }, grid: { top: 36 }, xAxis: xs, yAxis: { type: "value", min: 0, max: 100 },
-      series: [glowLine(t("Sleep score"), dly.map((x) => x.sleep_score), C.cyan, false, { markLine: mark }), glowLine(t("Body battery peak"), dly.map((x) => x.bb_high), C.green)] });
+    chart($("#c-score"), { tooltip: { trigger: "axis" }, legend: lg, grid: { top: 36 }, xAxis: xs, yAxis: { type: "value", min: 0, max: 100 },
+      series: smoothSeries(t("Sleep score"), P("sleep_score"), C.cyan, { markLine: mark }) });
+    const bd: Row[] = (bodyCache?.daily as Row[] | undefined) ?? [];
+    const bmap = new Map(bd.map((x) => [x.date, x]));
+    chart($("#c-rec"), { tooltip: { trigger: "axis" }, legend: lg, grid: { top: 36 }, xAxis: xs, yAxis: { type: "value", min: 0, max: 100 },
+      series: smoothSeries(t("Overnight recovery"), dd.map((x) => [x, bmap.get(x)?.readiness ?? null] as [string, number | null]), C.green, { markLine: mark }) });
+    chart($("#c-rhr2"), { tooltip: { trigger: "axis" }, legend: lg, grid: { top: 36 }, xAxis: xs, yAxis: { type: "value", scale: true },
+      series: smoothSeries(t("Resting HR"), P("resting_hr"), C.amber, { markLine: mark }) });
   },
 
   async lab(el, est) {
