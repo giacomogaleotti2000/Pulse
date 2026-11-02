@@ -65,7 +65,10 @@ document.querySelectorAll<HTMLElement>(".nav").forEach((n) => n.addEventListener
 document.querySelectorAll<HTMLElement>("[data-lang]").forEach((b) => b.addEventListener("click", () => { setLang(b.dataset.lang as "en" | "it"); location.reload(); }));
 translateDom(document.querySelector(".side") as HTMLElement);
 $("#drawer-bg")!.addEventListener("click", closeDrawer);
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeDrawer(); closeModal(); } });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { closeDrawer(); closeModal(); }
+  if ((e.metaKey && e.key === "[") || (e.altKey && e.key === "ArrowLeft")) goBack();
+});
 $("#modal-bg")!.addEventListener("mousedown", (e) => { if (e.target === $("#modal-bg")) closeModal(); });
 
 // ---------------------------------------------------------------- profiles
@@ -364,7 +367,7 @@ async function runSync() {
     const code = await call<number>("run_sync");
     con.textContent += code === 0 ? "\n✓ Sync complete." : `\n✗ Sync exited with code ${code}.`;
     setTimeout(() => con.classList.remove("open"), 6000);
-    go(current);
+    go(current, currentArg, true);
   } catch (e) {
     con.textContent += `\n✗ ${e}`;
   } finally {
@@ -386,8 +389,26 @@ function header(title: string, sub: string, lastSync?: number) {
 
 // ---------------------------------------------------------------- router
 let current = "overview";
-async function go(page: string, arg?: any) {
+let currentArg: any = undefined;
+// Navigation history so "back" returns to where you came from (Predictions, Activities, Trainings…).
+const navStack: { page: string; arg: any }[] = [];
+const PAGE_LABEL: Record<string, string> = Object.fromEntries(PAGES);
+function goBack() {
+  const prev = navStack.pop();
+  if (prev) go(prev.page, prev.arg, true);
+  else go("activities", undefined, true);
+}
+function backLabel() {
+  const prev = navStack.at(-1);
+  return `← ${t(PAGE_LABEL[prev?.page ?? "activities"] ?? "Back")}`;
+}
+async function go(page: string, arg?: any, isBack = false) {
+  if (!isBack && (page !== current || JSON.stringify(arg) !== JSON.stringify(currentArg))) {
+    navStack.push({ page: current, arg: currentArg });
+    if (navStack.length > 30) navStack.shift();
+  }
   current = page;
+  currentArg = arg;
   document.querySelectorAll<HTMLElement>(".nav").forEach((n) => n.classList.toggle("active", n.dataset.page === page || (page === "activity" && n.dataset.page === "activities")));
   disposeAll();
   const main = $("#main")!;
@@ -706,7 +727,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
     const ev: Row | undefined = d.event?.[0];
     const evNow = ev ? (ev.source === "manual" ? ev.kind : "auto") : "auto";
     const evLabel = ev ? `${t(ev.kind === "race" ? "Recognised as race" : "Recognised as test")} (${t(ev.source === "manual" ? "set by you" : ev.source === "garmin" ? "Garmin tag" : "automatic")})` : t("Not a race or test");
-    el.innerHTML = `<span class="back" id="back">← Activities</span>${header(a.name ?? "Activity", `${a.start_local ?? ""} · ${(a.type ?? "").replace("_", " ")}${a.temp_c != null ? ` · ${Math.round(a.temp_c)}°C, ${t("dew point")} ${Math.round(a.dew_c)}°C` : ""}`)}
+    el.innerHTML = `<span class="back" id="back">${backLabel()}</span>${header(a.name ?? "Activity", `${a.start_local ?? ""} · ${(a.type ?? "").replace("_", " ")}${a.temp_c != null ? ` · ${Math.round(a.temp_c)}°C, ${t("dew point")} ${Math.round(a.dew_c)}°C` : ""}`)}
       ${(a.type ?? "").includes("run") ? `<div class="evbar"><span>${evLabel}</span>
         <div class="ranges" style="margin:0">${[["auto", "Automatic"], ["race", "Race"], ["test", "Test"], ["none", "Not a race"]].map(([k, l]) => `<span data-ev="${k}" class="${evNow === k ? "on" : ""}">${t(l)}</span>`).join("")}</div></div>` : ""}
       <div class="grid g-5">
@@ -726,7 +747,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
       </div>
       <div class="card" style="margin-top:16px"><h3>Laps</h3><div class="table-wrap"><table><thead><tr><th>#</th><th class="num">km</th><th class="num">Time</th><th class="num">Pace</th><th class="num">HR</th><th class="num">Max HR</th><th class="num">Cadence</th><th class="num">Power</th><th class="num">Gain</th></tr></thead>
         <tbody>${(d.laps as Row[]).map((l) => `<tr><td>${l.lap_index + 1}</td><td class="num">${km(l.distance_m)}</td><td class="num">${hms(l.duration_s)}</td><td class="num">${pace(l.avg_speed_mps)}</td><td class="num">${num(l.avg_hr)}</td><td class="num">${num(l.max_hr)}</td><td class="num">${num(l.avg_cadence_spm)}</td><td class="num">${num(l.avg_power_w)}</td><td class="num">${num(l.elev_gain_m)}</td></tr>`).join("")}</tbody></table></div></div>`;
-    $("#back")!.addEventListener("click", () => go("activities"));
+    $("#back")!.addEventListener("click", goBack);
     el.querySelectorAll<HTMLElement>("[data-ev]").forEach((b) => b.addEventListener("click", async () => {
       if (!canSync()) return;
       await call("set_event", { activityId: id, kind: b.dataset.ev! });
@@ -736,7 +757,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
       await call("run_models");
       con.textContent += "✓";
       setTimeout(() => con.classList.remove("open"), 2500);
-      go("activity", id);
+      go("activity", id, true);
     }));
     if (!s.length) return;
     const x = s.map((p) => (p.distance_m ?? 0) / 1000);
