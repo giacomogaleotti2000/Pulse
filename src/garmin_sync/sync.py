@@ -23,8 +23,9 @@ from .personal import NotSupported
 
 log = logging.getLogger("garmin_sync")
 
-THROTTLE_S = 0.6
-REFRESH_RECENT_DAYS = 3
+THROTTLE_S = 0.25  # per call, per worker
+WORKERS = 3  # parallel calls; modest to stay clear of Garmin's rate limit
+REFRESH_RECENT_DAYS = 1  # today and yesterday are still being updated by Garmin
 
 
 class RateLimited(Exception):
@@ -57,6 +58,26 @@ def fetch(path: Path, fn: Callable[[], Any], force: bool = False) -> Any:
     return data
 
 
+def fresh_today(path: Path) -> bool:
+    """True if the file was already written today (no need to refresh slow-changing data)."""
+    try:
+        return date.fromtimestamp(path.stat().st_mtime) == date.today()
+    except OSError:
+        return False
+
+
+def run_parallel(tasks: list[tuple[Path, Callable[[], Any], bool]]) -> int:
+    """Run (path, fn, force) fetches with a small thread pool. Returns how many were fetched."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    todo = [t for t in tasks if t[2] or not t[0].exists()]
+    if not todo:
+        return 0
+    with ThreadPoolExecutor(max_workers=WORKERS) as ex:
+        results = list(ex.map(lambda t: fetch(*t), todo))
+    return sum(r is not None for r in results)
+
+
 def _daterange(start: date, end: date):
     d = start
     while d <= end:
@@ -86,8 +107,10 @@ def sync_profile(g: Garmin) -> None:
         "stamina_curve": lambda: g.get_stamina_curve(),
         "running_economy": lambda: g.get_running_economy(),
     }
-    for name, fn in calls.items():
-        fetch(out / f"{name}.json", fn, force=True)
+    # Profile data changes rarely: refresh at most once a day.
+    run_parallel([(out / f"{name}.json", fn, not fresh_today(out / f"{name}.json")) for name, fn in calls.items()])
+    if fresh_today(out / "gear.json"):
+        return
     try:
         prof = g.get_user_profile_base() or {}
         upn = prof.get("userProfileNumber") or prof.get("profileId")
@@ -108,36 +131,36 @@ def _unofficial(g):
     return u
 
 
+# Refreshed for today and yesterday on every sync (Garmin is still updating them).
 DAILY_CALLS: dict[str, Callable[[Garmin, str], Any]] = {
-    "sleep_detail": lambda g, d: _unofficial(g).get_sleep_data(d),
+    "sleep_detail": lambda g, d: _unofficial(g).get_sleep_data(d),  # hypnogram, sleep HR, HRV, SpO2, breathing
     "summary": lambda g, d: g.get_user_summary(d),
-    "sleep": lambda g, d: g.get_sleep_data(d),
     "hrv": lambda g, d: g.get_hrv_data(d),
     "training_readiness": lambda g, d: g.get_training_readiness(d),
     "training_status": lambda g, d: g.get_training_status(d),
-    "max_metrics": lambda g, d: g.get_max_metrics(d),
     "heart_rates": lambda g, d: g.get_heart_rates(d),
-    "body_battery": lambda g, d: g.get_body_battery(d),
-    "stress": lambda g, d: g.get_stress_data(d),
-    "respiration": lambda g, d: g.get_respiration_data(d),
-    "spo2": lambda g, d: g.get_spo2_data(d),
+    "stress": lambda g, d: g.get_stress_data(d),  # also carries the body battery timeline
+}
+# Fetched once per day when missing, never refreshed (slow-changing or fallbacks).
+DAILY_ONCE: dict[str, Callable[[Garmin, str], Any]] = {
     "body_composition": lambda g, d: g.get_body_composition(d),
-    "fitness_age": lambda g, d: g.get_fitnessage_data(d),
 }
 
 
 def sync_daily(g: Garmin, start: date, end: date) -> int:
-    n = 0
     recent = end - timedelta(days=REFRESH_RECENT_DAYS)
+    calls = dict(DAILY_CALLS)
+    if getattr(g, "unofficial", g) is None:
+        calls["sleep"] = lambda g_, d: g_.get_sleep_data(d)  # Personal API sleep, when there's no detailed sleep
+    tasks = []
     for d in _daterange(start, end):
         ds = d.isoformat()
-        force = d >= recent
-        for name, fn in DAILY_CALLS.items():
-            if fetch(RAW / "daily" / ds / f"{name}.json", lambda: fn(g, ds), force=force) is not None:
-                n += 1
-        if n and d.day == 1:
-            log.info("daily: reached %s", ds)
-    return n
+        base = RAW / "daily" / ds
+        for name, fn in calls.items():
+            tasks.append((base / f"{name}.json", (lambda f=fn, x=ds: f(g, x)), d >= recent))
+        for name, fn in DAILY_ONCE.items():
+            tasks.append((base / f"{name}.json", (lambda f=fn, x=ds: f(g, x)), False))
+    return run_parallel(tasks)
 
 
 # ---------------------------------------------------------------- ranges
@@ -158,35 +181,44 @@ RANGE_CALLS: dict[str, tuple[int, Callable[[Garmin, str, str], Any]]] = {
     "lactate_threshold": (180, lambda g, s, e: g.get_lactate_threshold(latest=False, start_date=s, end_date=e)),
     "max_metrics": (28, lambda g, s, e: g.get_max_metrics_range(s, e)),
     "weigh_ins": (90, lambda g, s, e: g.get_weigh_ins(s, e)),
-    "hrv_range": (28, lambda g, s, e: g.get_hrv_data_range(s, e)),
-    "training_readiness_range": (28, lambda g, s, e: g.get_training_readiness_range(s, e)),
-    "daily_summaries": (28, lambda g, s, e: g.get_daily_summaries(s, e)),
-    "wellness_activity_summaries": (28, lambda g, s, e: g.get_wellness_activity_summaries(s, e)),
 }
 
 
 def sync_ranges(g: Garmin, start: date, end: date) -> None:
-    recent = end - timedelta(days=REFRESH_RECENT_DAYS)
+    """Trend metrics in fixed chunks; the open (latest) chunk is refreshed at most once a day."""
+    tasks = []
     for name, (size, fn) in RANGE_CALLS.items():
         for s, e in _chunks(start, end, size):
             ss, es = s.isoformat(), e.isoformat()
-            fetch(RAW / "ranges" / name / f"{ss}_{es}.json", lambda: fn(g, ss, es), force=e >= recent)
+            path = RAW / "ranges" / name / f"{ss}_{es}.json"
+            open_chunk = e >= end - timedelta(days=REFRESH_RECENT_DAYS)
+            tasks.append((path, (lambda f=fn, a=ss, b=es: f(g, a, b)), open_chunk and not fresh_today(path)))
+    run_parallel(tasks)
 
 
 # ---------------------------------------------------------------- activities
 
 def sync_activity_list(g: Garmin) -> list[dict]:
-    """Page through the full activity list (newest first)."""
+    """Activity list, newest first. Incremental: stops at the first page whose activities are all
+    already downloaded; a full re-list (to catch renamed or deleted activities) runs weekly."""
+    idx = RAW / "activities" / "_index.json"
+    known = json.loads(idx.read_text()) if idx.exists() else []
+    full = not known or (date.today() - date.fromtimestamp(idx.stat().st_mtime)).days >= 7
+    known_ids = {a["activityId"] for a in known}
     out: list[dict] = []
-    start, page = 0, 100
+    start, page = 0, 100 if full else 20
     while True:
         batch = g.get_activities(start, page)
-        time.sleep(THROTTLE_S)
         if not batch:
             break
         out.extend(batch)
         start += len(batch)
-    _write(RAW / "activities" / "_index.json", out)
+        if not full and all(a["activityId"] in known_ids for a in batch):
+            break
+    if not full:
+        new_ids = {a["activityId"] for a in out}
+        out = out + [a for a in known if a["activityId"] not in new_ids]
+    _write(idx, out)
     return out
 
 
