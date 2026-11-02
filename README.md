@@ -46,3 +46,16 @@ analysis/                   CSV + summary.md for analysis (see analysis/README.m
 ```
 
 `data/` and `analysis/` are gitignored. No secrets are ever written to disk.
+
+## Pulse desktop app (Rust / Tauri)
+
+`app/` is a native macOS app: Rust core (`app/src-tauri/src/lib.rs`) reads `data/garmin.db` read-only and runs
+`garmin-sync sync` from the **Update data** button with live progress; the UI (`app/src/`) shows our model estimates
+with an ⓘ panel on every metric explaining what it represents and how it is computed (`app/src/metrics.ts`).
+
+```bash
+cd app && npm install
+npx tauri dev                      # develop
+npx tauri build                    # -> app/src-tauri/target/release/bundle/macos/Pulse.app
+./src-tauri/target/debug/pulse --serve 1421 & npx vite   # browser mode at http://localhost:1420 (no sync button)
+```
