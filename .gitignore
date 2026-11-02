@@ -8,3 +8,4 @@ analysis/
 .env
 *.token
 .garminconnect/
+.DS_Store
