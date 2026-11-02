@@ -63,6 +63,10 @@ CREATE TABLE IF NOT EXISTS fit_meta (
   hr_zone_bounds TEXT, power_zone_bounds TEXT, hr_calc_type TEXT,
   rpe REAL, feel REAL, total_work_j REAL, avg_resp_rate REAL, weight_kg REAL
 );
+CREATE TABLE IF NOT EXISTS rr (
+  activity_id INTEGER, idx INTEGER, rr_ms REAL,
+  PRIMARY KEY (activity_id, idx)
+);
 CREATE TABLE IF NOT EXISTS daily (
   date TEXT PRIMARY KEY,
   resting_hr REAL, min_hr REAL, max_hr REAL,
@@ -202,7 +206,7 @@ def _fit_records(path: Path):
     """Yield (kind, fields) for FIT record and lap messages."""
     with fitdecode.FitReader(str(path), check_crc=fitdecode.CrcCheck.DISABLED) as fr:
         for frame in fr:
-            if frame.frame_type == fitdecode.FIT_FRAME_DATA and frame.name in ("record", "lap", "session", "time_in_zone", "user_profile"):
+            if frame.frame_type == fitdecode.FIT_FRAME_DATA and frame.name in ("record", "lap", "session", "time_in_zone", "user_profile", "hrv"):
                 f = {}
                 for fld in frame.fields:
                     if fld.value is not None:
@@ -211,7 +215,7 @@ def _fit_records(path: Path):
 
 
 def _build_fit(con: sqlite3.Connection, aid: int, path: Path) -> bool:
-    samples, laps = [], []
+    samples, laps, rr = [], [], []
     meta: dict = {}
     t0 = None
     try:
@@ -222,6 +226,10 @@ def _build_fit(con: sqlite3.Connection, aid: int, path: Path) -> bool:
             if kind == "session":
                 meta.update(rpe=_num(f.get("workout_rpe")), feel=_num(f.get("workout_feel")), total_work_j=_num(f.get("total_work")),
                             avg_resp_rate=_num(f.get("enhanced_avg_respiration_rate")))
+                continue
+            if kind == "hrv":
+                # beat-to-beat R-R intervals in seconds (requires "Log HRV" + chest strap)
+                rr.extend(v * 1000 for v in (f.get("time") or ()) if v is not None and v < 60)
                 continue
             if kind == "user_profile":
                 meta["weight_kg"] = _num(f.get("weight"))
@@ -262,6 +270,9 @@ def _build_fit(con: sqlite3.Connection, aid: int, path: Path) -> bool:
         return False
     if meta:
         _upsert(con, "fit_meta", {"activity_id": aid, **meta})
+    if rr:
+        con.execute("DELETE FROM rr WHERE activity_id=?", (aid,))
+        con.executemany("INSERT INTO rr VALUES (?,?,?)", [(aid, i, v) for i, v in enumerate(rr)])
     con.execute("DELETE FROM samples WHERE activity_id=?", (aid,))
     con.executemany("INSERT OR REPLACE INTO samples VALUES (" + ",".join("?" * 16) + ")", samples)
     if laps:
@@ -489,7 +500,7 @@ def connect(fresh: bool = False) -> sqlite3.Connection:
 def build(rebuild_samples: bool = False) -> dict:
     con = connect(fresh=True)
     if rebuild_samples:
-        con.executescript("DROP TABLE IF EXISTS samples; DROP TABLE IF EXISTS laps; DROP TABLE IF EXISTS fit_meta;")
+        con.executescript("DROP TABLE IF EXISTS samples; DROP TABLE IF EXISTS laps; DROP TABLE IF EXISTS fit_meta; DROP TABLE IF EXISTS rr;")
         con.executescript(SCHEMA)
     with con:
         out = {

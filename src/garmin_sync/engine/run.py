@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from ..paths import DB_PATH
+from . import dfa as D
 from . import features as F
 from . import models as M
 
@@ -37,6 +38,14 @@ CREATE TABLE IF NOT EXISTS estimates (
   date TEXT, metric TEXT, value REAL, lo REAL, hi REAL, n INTEGER, method TEXT, detail TEXT,
   PRIMARY KEY (date, metric)
 );
+CREATE TABLE IF NOT EXISTS rr (
+  activity_id INTEGER, idx INTEGER, rr_ms REAL,
+  PRIMARY KEY (activity_id, idx)
+);
+CREATE TABLE IF NOT EXISTS dfa_windows (
+  activity_id INTEGER, date TEXT, t_mid_s REAL, alpha1 REAL, artifacts REAL, hr REAL, gap_mps REAL,
+  PRIMARY KEY (activity_id, t_mid_s)
+);
 CREATE TABLE IF NOT EXISTS zones_current (
   zone TEXT PRIMARY KEY, speed_lo REAL, speed_hi REAL, pace_slow TEXT, pace_fast TEXT, hr_lo REAL, hr_hi REAL
 );
@@ -47,7 +56,9 @@ def compute_features(con: sqlite3.Connection, force: bool = False) -> int:
     runs = pd.read_sql(
         f"SELECT activity_id, date FROM activities WHERE has_fit=1 AND type IN ({','.join('?' * len(F.RUN_TYPES))})",
         con, params=F.RUN_TYPES)
-    done = set() if force else {r[0] for r in con.execute("SELECT activity_id FROM run_features WHERE version=?", (FEATURE_VERSION,))}
+    done = set() if force else {r[0] for r in con.execute(
+        "SELECT activity_id FROM run_features WHERE version=? AND (activity_id NOT IN (SELECT DISTINCT activity_id FROM rr)"
+        " OR activity_id IN (SELECT DISTINCT activity_id FROM dfa_windows))", (FEATURE_VERSION,))}
     todo = runs[~runs["activity_id"].isin(done)]
     for i, r in enumerate(todo.itertuples()):
         s = pd.read_sql("SELECT * FROM samples WHERE activity_id=?", con, params=(r.activity_id,))
@@ -68,6 +79,12 @@ def compute_features(con: sqlite3.Connection, force: bool = False) -> int:
         ))
         con.executemany("INSERT INTO run_mean_max VALUES (?,?,?,?,?,?,?)",
                         [(r.activity_id, r.date, m["duration_s"], m["gap_mps"], m["speed_mps"], m["hr"], m.get("power_w")) for m in F.mean_max(s)])
+        rr = pd.read_sql("SELECT rr_ms FROM rr WHERE activity_id=? ORDER BY idx", con, params=(r.activity_id,))["rr_ms"].to_numpy()
+        con.execute("DELETE FROM dfa_windows WHERE activity_id=?", (r.activity_id,))
+        if len(rr) > 500:
+            con.executemany("INSERT OR REPLACE INTO dfa_windows VALUES (?,?,?,?,?,?,?)",
+                            [(r.activity_id, r.date, w["t_mid_s"], w["alpha1"], w["artifacts"], w.get("hr"), w.get("gap_mps"))
+                             for w in D.windows(rr, s)])
         con.executemany("INSERT INTO run_segments VALUES (?,?,?,?,?,?,?,?,?,?)",
                         [(r.activity_id, r.date, g["t_end_s"], g["len_s"], g["gap_mps"], g["speed_mps"], g["hr"], g["power_w"], g["grade"], g["elapsed_frac"])
                          for g in F.steady_segments(s)])
@@ -88,6 +105,7 @@ def compute_estimates(con: sqlite3.Connection, step_days: int = 7) -> int:
     mm = pd.read_sql("SELECT * FROM run_mean_max", con)
     seg = pd.read_sql("SELECT * FROM run_segments", con)
     rf = pd.read_sql("SELECT * FROM run_features", con)
+    dw = pd.read_sql("SELECT * FROM dfa_windows", con)
     meta = pd.read_sql("SELECT a.date, m.* FROM fit_meta m JOIN activities a USING(activity_id) ORDER BY a.date", con)
     if mm.empty:
         return 0
@@ -137,6 +155,14 @@ def compute_estimates(con: sqlite3.Connection, step_days: int = 7) -> int:
             if hrfit:
                 v, lo, hi = M.speed_at(hrfit, aet["hr"])
                 _put(rows, ds, "lt1_mps", v, lo, hi, hrfit["n"], "GAP speed at LT1 HR" + tag)
+        if not dw.empty:
+            win = dw[(dw["date"] > (d - timedelta(days=30)).isoformat()) & (dw["date"] <= ds)]
+            for x, unit in (("hr", "hr"), ("gap_mps", "mps")):
+                th = D.thresholds(win, x)
+                if th:
+                    note = "DFA-a1 vs " + x + ", 30d; " 
+                    _put(rows, ds, f"hrvt1_{unit}", th["t1"], n=th["n"], method=note + ("a1=0.75" if th["t1_in_range"] else "a1=0.75, extrapolated"))
+                    _put(rows, ds, f"hrvt2_{unit}", th["t2"], n=th["n"], method=note + ("a1=0.50" if th["t2_in_range"] else "a1=0.50, extrapolated"))
         w = rf[(rf["date"] > (d - timedelta(days=28)).isoformat()) & (rf["date"] <= ds) & (rf["gap_cv"] < 0.10) & (rf["dur_s"] > 1800)]
         if len(w) >= 3:
             _put(rows, ds, "ef_28d", w["ef"].median(), w["ef"].quantile(0.25), w["ef"].quantile(0.75), len(w), "median GAP/HR of steady runs >30 min, 28d")

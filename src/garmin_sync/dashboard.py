@@ -38,10 +38,11 @@ def load_engine():
         mm = pd.read_sql("SELECT * FROM run_mean_max", con)
         seg = pd.read_sql("SELECT * FROM run_segments", con)
         rf = pd.read_sql("SELECT f.*, a.name FROM run_features f JOIN activities a USING(activity_id)", con)
+        dw = pd.read_sql("SELECT * FROM dfa_windows", con)
     except Exception:
-        est = zones = mm = seg = rf = pd.DataFrame()
+        est = zones = mm = seg = rf = dw = pd.DataFrame()
     con.close()
-    return est, zones, mm, seg, rf
+    return est, zones, mm, seg, rf, dw
 
 
 @st.cache_data(ttl=60)
@@ -85,7 +86,7 @@ if not mp.empty:
 tab_ours, tab_over, tab_runs, tab_act, tab_rec, tab_fit = st.tabs(["Our estimates", "Training load", "Runs", "Activity", "Recovery", "Garmin metrics"])
 
 with tab_ours:
-    est, zones, mm, seg, rf = load_engine()
+    est, zones, mm, seg, rf, dw = load_engine()
     if est.empty:
         st.info("No model estimates yet. Run `uv run garmin-sync models`.")
     else:
@@ -162,6 +163,26 @@ with tab_ours:
             fig.add_hline(y=5, line_dash="dot", line_color="#888")
             fig.update_layout(height=340, margin=dict(l=10, r=10, t=40, b=10), xaxis_title="avg HR", yaxis_title="Pa:HR decoupling %")
             st.plotly_chart(fig, use_container_width=True)
+        st.subheader("HRV thresholds (DFA-α1)")
+        if dw.empty:
+            st.info("No beat-to-beat data yet. Enable 'Log HRV' on the watch (chest strap) and DFA-α1 thresholds appear here after a few runs.")
+        else:
+            recent = dw[dw.date > (pd.Timestamp.today() - pd.Timedelta(days=30)).date().isoformat()]
+            fig = px.scatter(recent, x="hr", y="alpha1", opacity=0.25, title="DFA-α1 vs HR, last 30 days (2-min windows)", color_discrete_sequence=[BLUE])
+            fig.add_hline(y=0.75, line_dash="dot", line_color=AQUA, annotation_text="HRVT1 (LT1) 0.75")
+            fig.add_hline(y=0.50, line_dash="dot", line_color=ORANGE, annotation_text="HRVT2 (LT2) 0.50")
+            for m, c in (("hrvt1_hr", AQUA), ("hrvt2_hr", ORANGE)):
+                if val(m):
+                    fig.add_vline(x=val(m), line_color=c)
+            fig.update_layout(height=360, margin=dict(l=10, r=10, t=40, b=10), xaxis_title="HR", yaxis_title="α1")
+            st.plotly_chart(fig, use_container_width=True)
+            cols = st.columns(4)
+            for i, (m, lab, f) in enumerate((("hrvt1_hr", "HRVT1 HR", "{:.0f}"), ("hrvt2_hr", "HRVT2 HR", "{:.0f}"))):
+                if val(m):
+                    cols[i].metric(lab, f.format(val(m)), help=last.loc[m, "method"])
+            for i, (m, lab) in enumerate((("hrvt1_mps", "HRVT1 pace"), ("hrvt2_mps", "HRVT2 pace"))):
+                if val(m):
+                    cols[2 + i].metric(lab, f"{_pace(1000 / val(m))} /km", help=last.loc[m, "method"])
         with st.expander("All estimates (latest) and methods"):
             st.dataframe(last.reset_index()[["metric", "value", "lo", "hi", "n", "method"]], hide_index=True, use_container_width=True)
 
