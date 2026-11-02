@@ -184,6 +184,7 @@ const IT: Record<string, string> = {
   "Recovery baselines": "Riferimenti di recupero",
   "Expected load": "Carico atteso", "Form tomorrow": "Condizione domani", "Planned profile: pace and expected heart rate": "Profilo previsto: passo e frequenza cardiaca attesa",
   Step: "Fase", "Expected HR": "FC attesa", Note: "Nota", "What to expect": "Cosa aspettarsi", Refines: "Affina", "How Pulse reads it": "Come lo legge Pulse", "Before you go": "Prima di partire",
+  time: "tempo",
   // history panel
   min: "min", max: "max", "change in period": "variazione nel periodo", "How it is computed": "Come si calcola", "Open page": "Apri pagina", All: "Tutto",
   "Pace at your reference heart rate": "Passo alla tua FC di riferimento",

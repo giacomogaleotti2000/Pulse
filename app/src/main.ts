@@ -65,7 +65,8 @@ document.querySelectorAll<HTMLElement>(".nav").forEach((n) => n.addEventListener
 document.querySelectorAll<HTMLElement>("[data-lang]").forEach((b) => b.addEventListener("click", () => { setLang(b.dataset.lang as "en" | "it"); location.reload(); }));
 translateDom(document.querySelector(".side") as HTMLElement);
 $("#drawer-bg")!.addEventListener("click", closeDrawer);
-document.addEventListener("keydown", (e) => e.key === "Escape" && closeDrawer());
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeDrawer(); closeModal(); } });
+$("#modal-bg")!.addEventListener("mousedown", (e) => { if (e.target === $("#modal-bg")) closeModal(); });
 
 // ---------------------------------------------------------------- profiles
 const initials = (n: string) => n.split(/\s+/).map((w) => w[0] ?? "").join("").slice(0, 2).toUpperCase();
@@ -220,7 +221,7 @@ async function openHistory(key: string, range = 365) {
     ],
   });
   document.querySelectorAll<HTMLElement>("[data-range]").forEach((b) => b.addEventListener("click", () => openHistory(key, Number(b.dataset.range))));
-  const close = () => { $("#modal-bg")!.classList.remove("open"); $("#modal")!.className = "modal"; };
+  const close = closeModal;
   $("#h-close")!.addEventListener("click", close);
   $("#h-doc")?.addEventListener("click", () => openDrawer(h.doc!, nowText(h.doc!)));
   $("#h-page")?.addEventListener("click", () => { close(); go(h.page!); });
@@ -1244,8 +1245,17 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
 };
 
 
+let wMode: "time" | "km" = (() => { try { return (localStorage.getItem("pulse.wmode") as "time" | "km") || "km"; } catch { return "km"; } })();
 function openWorkout(w: Row, CONF_NAME: Record<string, string>) {
   const steps: Row[] = w.steps ?? [];
+  let d0 = 0;
+  steps.forEach((x) => { x.d0 = d0; d0 += x.dist_m; });
+  const fkm = (m: number) => (m / 1000).toFixed(m < 1000 ? 2 : 1);
+  const table = wMode === "km"
+    ? `<thead><tr><th>${t("Step")}</th><th class="num">${t("Distance")}</th><th class="num">${t("from km")}</th><th class="num">${t("Pace")}</th><th class="num">${t("Expected HR")}</th><th class="num">${t("Time")}</th><th>${t("Note")}</th></tr></thead>
+       <tbody>${steps.map((x) => `<tr><td>${tr(x.label)}</td><td class="num"><b>${fkm(x.dist_m)} km</b></td><td class="num">${fkm(x.d0)}</td><td class="num">${x.all_out ? "≥ " : ""}${x.pace_hi}–${x.pace_lo}</td><td class="num">${x.hr ? Math.round(x.hr) + " bpm" : "–"}</td><td class="num" style="color:var(--text-3)">≈ ${hms(x.dur_s)}</td><td style="color:var(--text-2)">${tr(x.note)}</td></tr>`).join("")}</tbody>`
+    : `<thead><tr><th>${t("Step")}</th><th class="num">${t("Time")}</th><th class="num">${t("Pace")}</th><th class="num">${t("Expected HR")}</th><th class="num">${t("Distance")}</th><th>${t("Note")}</th></tr></thead>
+       <tbody>${steps.map((x) => `<tr><td>${tr(x.label)}</td><td class="num"><b>${hms(x.dur_s)}</b></td><td class="num">${x.all_out ? "≥ " : ""}${x.pace_hi}–${x.pace_lo}</td><td class="num">${x.hr ? Math.round(x.hr) + " bpm" : "–"}</td><td class="num" style="color:var(--text-3)">≈ ${fkm(x.dist_m)} km</td><td style="color:var(--text-2)">${tr(x.note)}</td></tr>`).join("")}</tbody>`;
   $("#modal")!.className = "modal wide";
   $("#modal")!.innerHTML = `
     <div class="hist-head"><div><div class="wtop"><span class="tag ${w.category}">${t(w.category)}</span></div><h2>${tr(w.name)}</h2><div class="muted">${tr(w.purpose)}</div></div></div>
@@ -1253,9 +1263,10 @@ function openWorkout(w: Row, CONF_NAME: Record<string, string>) {
       <div><span>${t("Duration")}</span><b>${hms(w.dur_s)}</b></div><div><span>${t("Distance")}</span><b>${(w.dist_m / 1000).toFixed(1)} km</b></div>
       <div><span>${t("Expected load")}</span><b>${num(w.load)}</b></div><div><span>${t("Form tomorrow")}</span><b>${w.tsb_tomorrow > 0 ? "+" : ""}${num(w.tsb_tomorrow)}</b></div>
     </div>
-    ${steps.length ? `<h3 class="sub">${t("Planned profile: pace and expected heart rate")}</h3><div class="chart" id="c-wprof" style="height:240px"></div>
-    <div class="table-wrap" style="max-height:240px"><table><thead><tr><th>${t("Step")}</th><th class="num">${t("Time")}</th><th class="num">${t("Pace")}</th><th class="num">${t("Expected HR")}</th><th>${t("Note")}</th></tr></thead>
-      <tbody>${steps.map((x) => `<tr><td>${tr(x.label)}</td><td class="num">${hms(x.dur_s)}</td><td class="num">${x.all_out ? "≥ " : ""}${x.pace_hi}–${x.pace_lo}</td><td class="num">${x.hr ? Math.round(x.hr) + " bpm" : "–"}</td><td style="color:var(--text-2)">${tr(x.note)}</td></tr>`).join("")}</tbody></table></div>` : ""}
+    ${steps.length ? `<div class="prof-head"><h3 class="sub">${t("Planned profile: pace and expected heart rate")}</h3>
+      <div class="ranges" style="margin:0"><span data-wmode="km" class="${wMode === "km" ? "on" : ""}">km</span><span data-wmode="time" class="${wMode === "time" ? "on" : ""}">${t("time")}</span></div></div>
+    <div class="chart" id="c-wprof" style="height:240px"></div>
+    <div class="table-wrap" style="max-height:260px"><table>${table}</table></div>` : ""}
     <div class="grid g-2" style="margin-top:14px">
       <div><h3 class="sub">${t("What to expect")}</h3><ul class="wl">${(w.expect ?? []).map((x: any) => `<li>${tr(x)}</li>`).join("")}</ul>
         ${(w.targets ?? []).length ? `<h3 class="sub">${t("Refines")}</h3><div class="chips">${w.targets.map((m: string) => `<span class="chip">${t(CONF_NAME[m] ?? m)} ${CONF[m] ? confBadge(m).replace(/ ›/, "") : ""}</span>`).join("")}</div>` : ""}</div>
@@ -1264,25 +1275,44 @@ function openWorkout(w: Row, CONF_NAME: Record<string, string>) {
     </div>
     <div class="modal-actions"><button class="btn" id="w-close">${t("Close")}</button></div>`;
   $("#modal-bg")!.classList.add("open");
-  $("#w-close")!.addEventListener("click", () => { $("#modal-bg")!.classList.remove("open"); $("#modal")!.className = "modal"; });
+  $("#w-close")!.addEventListener("click", closeModal);
+  document.querySelectorAll<HTMLElement>("[data-wmode]").forEach((b2) => b2.addEventListener("click", () => {
+    wMode = b2.dataset.wmode as "time" | "km";
+    try { localStorage.setItem("pulse.wmode", wMode); } catch {}
+    openWorkout(w, CONF_NAME);
+  }));
   if (!steps.length) return;
-  const pts: number[][] = [], hr: number[][] = [];
-  steps.forEach((x) => {
-    const a0 = x.t0 / 60, a1 = (x.t0 + x.dur_s) / 60;
-    pts.push([a0, minkm(x.v)!], [a1, minkm(x.v)!]);
-    if (x.hr) hr.push([a0, x.hr], [a1, x.hr]);
-  });
+  // Dense, regular samples so the hover moves smoothly along the whole profile.
+  const byKm = wMode === "km";
+  const total = byKm ? d0 / 1000 : (steps.at(-1)!.t0 + steps.at(-1)!.dur_s) / 60;
+  const dx = total / 400;
+  const at = (x: number) => steps.find((st) => (byKm ? x * 1000 < st.d0 + st.dist_m : x * 60 < st.t0 + st.dur_s)) ?? steps.at(-1)!;
+  const pts: number[][] = [], hr: (number | null)[][] = [];
+  for (let x = 0; x <= total + 1e-9; x += dx) {
+    const st = at(x);
+    pts.push([+x.toFixed(3), minkm(st.v)!]);
+    hr.push([+x.toFixed(3), st.hr ?? null]);
+  }
   chart($("#c-wprof"), {
-    tooltip: { trigger: "axis" }, legend: { top: 0, right: 0 }, axisPointer: { link: [{ xAxisIndex: "all" }] },
+    tooltip: { trigger: "axis", formatter: (ps: any[]) => {
+      const x = ps[0].value[0], st = at(x);
+      return `${byKm ? x.toFixed(2) + " km" : minLabel(x) + " min"}<br><b>${tr(st.label)}</b><br>${t("Pace")} ${minLabel(minkm(st.v)!)} /km${st.hr ? `<br>${t("Expected HR")} ${Math.round(st.hr)} bpm` : ""}`;
+    } },
+    legend: { top: 0, right: 0 }, axisPointer: { link: [{ xAxisIndex: "all" }] },
     grid: [{ top: 30, height: "38%", left: 56, right: 16 }, { top: "62%", height: "26%", left: 56, right: 16 }],
-    xAxis: [{ type: "value", gridIndex: 0, axisLabel: { show: false }, max: (steps.at(-1)!.t0 + steps.at(-1)!.dur_s) / 60 },
-            { type: "value", gridIndex: 1, axisLabel: { formatter: "{value}′" }, max: (steps.at(-1)!.t0 + steps.at(-1)!.dur_s) / 60 }],
+    xAxis: [{ type: "value", gridIndex: 0, axisLabel: { show: false }, max: Math.ceil(total) },
+            { type: "value", gridIndex: 1, axisLabel: { formatter: (v: number) => (byKm ? `${+v.toFixed(1)} km` : `${Math.round(v)}′`) }, max: Math.ceil(total) }],
     yAxis: [{ type: "value", gridIndex: 0, inverse: true, scale: true, axisLabel: { formatter: minLabel } }, { type: "value", gridIndex: 1, scale: true }],
     series: [
-      glowLine(t("Pace"), pts, C.cyan, true, { xAxisIndex: 0, yAxisIndex: 0, smooth: false, tooltip: { valueFormatter: (v: number) => minLabel(v) + " /km" } }),
-      glowLine(t("Expected HR"), hr, C.coral, false, { xAxisIndex: 1, yAxisIndex: 1, smooth: false }),
+      glowLine(t("Pace"), pts, C.cyan, true, { xAxisIndex: 0, yAxisIndex: 0, smooth: false, step: "end" }),
+      glowLine(t("Expected HR"), hr, C.coral, false, { xAxisIndex: 1, yAxisIndex: 1, smooth: false, step: "end", connectNulls: false }),
     ],
   });
+}
+
+function closeModal() {
+  $("#modal-bg")!.classList.remove("open");
+  $("#modal")!.className = "modal";
 }
 
 const FLAG_TEXT: Record<string, string> = {
