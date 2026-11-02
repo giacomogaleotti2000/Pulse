@@ -244,19 +244,20 @@ export const DOCS: Record<string, MetricDoc> = {
   },
   readiness: {
     id: "readiness",
-    name: "Pulse readiness",
-    short: "Today's readiness to train, judged against your own baselines.",
+    name: "Overnight recovery",
+    short: "How well your body recovered overnight, judged against your own baselines.",
     represents:
-      "A transparent 0–100 score from last night's HRV, resting heart rate, sleep and current form. Every component is shown, so you can see why it's high or low. Warning flags highlight patterns worth acting on.",
+      "A 0–100 score of your autonomic and sleep recovery: last night's HRV, resting heart rate and sleep compared with your normal. It is not training readiness. Muscular fatigue from a hard session doesn't show up in HRV or sleep the next morning, so yesterday's load and your form are shown separately, and the advice line combines both.",
     computed: [
       "HRV: ln(overnight HRV). Last night and the 7-day mean are compared with your 60-day mean and SD. The normal band is the 60-day mean ± 0.5 SD.",
       "Resting HR: 3-day mean versus your 60-day mean and SD.",
       "Sleep: last night versus your 60-day average; sleep need = your 60-day median (at least 7 h); debt = 7-night sum of shortfalls.",
-      "Score = 60 + 12·z(HRV) − 10·z(RHR) + 8·z(sleep) − a fatigue penalty when form is below −15, clipped to 0–100.",
+      "Score = 60 + 12·z(HRV) − 10·z(RHR) + 8·z(sleep), clipped to 0–100.",
+      "Advice: if the score is good but yesterday's load was more than 1.5× your daily average (fitness) or form is below −15, the load is still in your legs, so keep the day easy.",
       "Flags: HRV below band for 3+ days; HRV low and RHR high together (possible illness or overreaching); sleep debt over 5 h; ACWR over 1.5.",
     ],
-    formula: "readiness = 60 + 12·z_HRV − 10·z_RHR + 8·z_sleep − 0.6·max(0, −15 − TSB)",
-    confidence: "Needs about 3 weeks of nightly data to build baselines. Weights are a starting point and will be fitted to how your runs actually go.",
+    formula: "recovery = 60 + 12·z_HRV − 10·z_RHR + 8·z_sleep",
+    confidence: "Needs about 3 weeks of nightly data to build baselines.",
     refs: ["Plews et al. 2013, Sports Med", "Kiviniemi et al. 2007, Eur J Appl Physiol"],
   },
 };

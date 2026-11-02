@@ -34,12 +34,13 @@ const ICONS: Record<string, string> = {
   zones: '<rect x="3" y="4" width="18" height="4" rx="1"/><rect x="3" y="10" width="13" height="4" rx="1"/><rect x="3" y="16" width="8" height="4" rx="1"/>',
   activities: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>',
   load: '<path d="M3 17l5-6 4 3 5-8 4 5"/><path d="M3 21h18"/>',
+  predictions: '<circle cx="12" cy="12" r="9"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="3"/>',
   body: '<path d="M12 21s-7-4.5-9-9.5C1.5 7 5 3 8.5 4.5 10.5 5.3 12 7 12 7s1.5-1.7 3.5-2.5C19 3 22.5 7 21 11.5 19 16.5 12 21 12 21z"/>',
   lab: '<path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/>',
   methods: '<path d="M4 4h12a4 4 0 0 1 4 4v12H8a4 4 0 0 1-4-4z"/><path d="M8 9h8M8 13h6"/>',
 };
 const PAGES: [string, string][] = [
-  ["overview", "Overview"], ["thresholds", "Thresholds"], ["zones", "Zones"], ["load", "Load"], ["activities", "Activities"],
+  ["overview", "Overview"], ["predictions", "Predictions"], ["thresholds", "Thresholds"], ["zones", "Zones"], ["load", "Load"], ["activities", "Activities"],
   ["body", "Body"], ["lab", "Lab"], ["methods", "Methods"],
 ];
 
@@ -262,14 +263,6 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
         ${kpi("VO2max (Garmin)", num(vo2?.vo2max_run, 1), "", vo2?.date ?? "no data yet")}
         ${kpi("Efficiency (28d)", latest.ef_28d ? (latest.ef_28d.value * 60).toFixed(2) : "–", "m/min/bpm", "median of steady runs", "ef")}
       </div>
-      <div class="section-title">Race predictions ${info("race")}</div>
-      <div class="grid g-4">${[["5k", "5K", 5000], ["10k", "10K", 10000], ["half", "Half marathon", 21097.5], ["marathon", "Marathon", 42195]].map(([k, label, dist]) => {
-        const r = latest[`pred_${k}_s`], a = latest[`pred_cs_${k}_s`], b = latest[`pred_hr_${k}_s`];
-        const g = (ov.garmin_preds as Row[]).find((x) => x.metric === `race_pred_${k}_s`);
-        const h0 = latest[`pace_${k}_hr_start`]?.value, h1 = latest[`pace_${k}_hr_late`]?.value;
-        const meta = r ? `${paceS(r.value / (Number(dist) / 1000))} /km · ${hms(r.lo)}–${hms(r.hi)}<br>${t("performance")} ${hms(a?.value)} · ${t("physiological")} ${hms(b?.value)}${h0 ? `<br>${t("HR guide")} ${num(h0)} → ${num(h1)} bpm` : ""}` : "";
-        return kpi(t(String(label)), hms(r?.value), "", meta, "race", false, g ? `Garmin ${hms(g.value)}` : undefined);
-      }).join("")}</div>
       <div class="section-title">Training</div>
       <div class="grid g-21">
         <div class="card"><h3>Weekly running volume ${info("load")}</h3><div class="chart" id="c-weekly"></div></div>
@@ -714,6 +707,177 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
         markLine: { symbol: "none", lineStyle: { color: C.amber, type: "dashed" }, data: [{ yAxis: 5 }] } }] });
   },
 
+  async predictions(el, est, sel?: string) {
+    const RACES: [string, string, number][] = [["5k", "5K", 5000], ["10k", "10K", 10000], ["half", "Half marathon", 21097.5], ["marathon", "Marathon", 42195]];
+    const k = sel ?? "marathon";
+    const [, label, dist] = RACES.find((r) => r[0] === k)!;
+    const pd = await call<Row>("predictions");
+    const mmRows = await call<Row[]>("mean_max");
+    const seg = await call<Row[]>("segments", { days: 60 });
+    const ld = await call<Row>("load");
+    const G = (key: string) => (pd.garmin as Row[]).filter((g) => g.metric === `race_pred_${key}_s`);
+    const L = (m: string) => latest[m];
+    const r = L(`pred_${k}_s`), a = L(`pred_cs_${k}_s`), b = L(`pred_hr_${k}_s`);
+    const gl = G(k).at(-1);
+    const v = r ? dist / r.value : null; // predicted speed
+    const csd = pd.cs_detail[0]?.detail ? JSON.parse(pd.cs_detail[0].detail) : null;
+    const fit = pd.hr_fit[0]?.detail ? JSON.parse(pd.hr_fit[0].detail) : null;
+    const env: Row[] = csd?.envelope ?? [];
+    const longest = env.length ? Math.max(...env.map((e) => e.duration_s)) : 0;
+    const wPerf = longest >= 900 ? 50 : 25;
+
+    // race-pace laps: within ±10 s/km of predicted pace
+    const tgt = v ? 1000 / v : null;
+    const atPace = (pd.laps as Row[]).filter((l) => tgt && l.avg_speed_mps > 0 && l.distance_m > 500 && Math.abs(1000 / l.avg_speed_mps - tgt) <= 10);
+    const byRun = new Map<number, Row[]>();
+    atPace.forEach((l) => byRun.set(l.activity_id, [...(byRun.get(l.activity_id) ?? []), l]));
+    const sessions = [...byRun.values()].map((ls) => ({
+      date: ls[0].date, name: ls[0].name, km: ls.reduce((s2, l) => s2 + l.distance_m, 0) / 1000,
+      pace: ls.reduce((s2, l) => s2 + l.duration_s, 0) / (ls.reduce((s2, l) => s2 + l.distance_m, 0) / 1000),
+      hr0: ls[0].avg_hr, hr1: ls[ls.length - 1].avg_hr, from: ls[0].start_m / 1000,
+      hr: ls.reduce((s2, l) => s2 + (l.avg_hr ?? 0) * l.distance_m, 0) / ls.reduce((s2, l) => s2 + l.distance_m, 0),
+    })).filter((x) => x.km >= (k === "5k" ? 1 : k === "10k" ? 2 : 3)).reverse();
+
+    el.innerHTML = `${header("Predictions", "Race-time estimates from Pulse's two models, and the evidence behind them")}
+      <div class="grid g-4">${RACES.map(([kk, lab, d]) => {
+        const rr = L(`pred_${kk}_s`), gg = G(kk).at(-1);
+        return `<div class="card kpi pick ${kk === k ? "accent" : ""}" data-race="${kk}"><div class="label">${t(lab)}${info("race")}</div>
+          <div class="value">${hms(rr?.value)}</div><div class="meta">${rr ? `${paceS(rr.value / (d / 1000))} /km · ${hms(rr.lo)}–${hms(rr.hi)}` : ""}</div>
+          ${gg ? `<div class="delta">Garmin ${hms(gg.value)}</div>` : ""}</div>`;
+      }).join("")}</div>
+
+      <div class="section-title">${t(label)} · ${t("How the estimate is built")}</div>
+      <div class="grid g-21">
+        <div class="card"><h3>${t("Models compared")} ${info("race")}</h3><div class="chart" id="c-models" style="height:240px"></div>
+          <p class="note">${t("Pulse blend")} = ${wPerf}% ${t("performance")} + ${100 - wPerf}% ${t("physiological")}. ${longest < 900 ? t("The performance model gets less weight because your longest recent all-out effort is under 15 minutes.") : t("Both models weigh equally because you have a recent all-out effort of 15+ minutes.")}</p></div>
+        <div class="card"><h3>${t("Race plan at this estimate")}</h3>
+          <div class="plan">
+            <div><span>${t("Target pace")}</span><b>${paceS(r ? r.value / (dist / 1000) : null)} /km</b></div>
+            <div><span>${t("Finish time")}</span><b>${hms(r?.value)}</b></div>
+            <div><span>${t("HR at the start")}</span><b>${num(L(`pace_${k}_hr_start`)?.value)} bpm</b></div>
+            <div><span>${t("HR late in the race")}</span><b>${num(L(`pace_${k}_hr_late`)?.value)} bpm</b></div>
+            <div><span>${t("Your LT2 HR")}</span><b>${num(L("lt2_hr")?.value)} bpm</b></div>
+            <div><span>${t("Pace vs critical speed")}</span><b>${v && L("cs_mps") ? Math.round((v / L("cs_mps").value) * 100) + "%" : "–"}</b></div>
+          </div></div>
+      </div>
+      <div class="card" style="margin-top:16px"><h3>${t("Estimate over time")}</h3><div class="chart" id="c-ptime"></div></div>
+
+      <div class="section-title">${t("Evidence: performance model")} ${info("cs")}</div>
+      <div class="grid g-21">
+        <div class="card"><h3>${t("Best-effort curve with the CS model")}</h3><div class="chart tall" id="c-pmm"></div></div>
+        <div class="card"><h3>${t("Maximal efforts used for critical speed")}</h3>
+          <div class="table-wrap"><table><thead><tr><th>${t("Duration")}</th><th class="num">${t("Pace")}</th><th>${t("Date")}</th></tr></thead>
+          <tbody>${env.map((e) => `<tr><td>${e.duration_s / 60} min</td><td class="num">${pace(e.value)}</td><td>${e.date}</td></tr>`).join("")}</tbody></table></div>
+          <p class="note">${t("The curve shows all your best efforts; the dots are only those run at near-maximal heart rate, which the model accepts as all-out.")}</p>
+          <p class="note">${t("Critical speed")} ${pace(L("cs_mps")?.value)} /km · D′ ${num(L("dprime_m")?.value)} m · ${t("longest maximal effort")}: ${longest / 60} min</p></div>
+      </div>
+
+      <div class="section-title">${t("Evidence: physiological model")} ${info("pace145")}</div>
+      <div class="card"><h3>${t("Your HR–pace relation and the race point")}</h3><div class="chart tall" id="c-phys"></div>
+        <p class="note">${t("Steady segments from the last 60 days. The line is your personal HR–pace fit; the marker is the predicted race pace with the HR expected at the start and late in the race.")}</p></div>
+
+      <div class="section-title">${t("Race-pace work in training")}</div>
+      <div class="card"><h3>${t("Laps within ±10 s/km of")} ${paceS(tgt)} /km · ${t("last 120 days")}</h3>
+        ${sessions.length ? `<div class="table-wrap"><table><thead><tr><th>${t("Date")}</th><th>${t("Run")}</th><th class="num">${t("km at pace")}</th><th class="num">${t("Pace")}</th><th class="num">${t("from km")}</th><th class="num">${t("Avg HR")}</th><th class="num">${t("HR first → last lap")}</th></tr></thead>
+          <tbody>${sessions.map((x) => `<tr><td>${x.date}</td><td>${x.name ?? ""}</td><td class="num">${x.km.toFixed(1)}</td><td class="num">${paceS(x.pace)}</td><td class="num">${x.from.toFixed(0)}</td><td class="num">${num(x.hr)}</td><td class="num">${num(x.hr0)} → ${num(x.hr1)}</td></tr>`).join("")}</tbody></table></div>`
+          : `<div class="empty">${t("No laps at this pace recently.")}</div>`}
+      </div>
+      ${k === "half" || k === "marathon" ? `<div class="section-title">${t("Durability")} ${info("durability")}</div>
+      <div class="card"><div class="chips" style="margin-bottom:12px">
+          <span class="chip">${t("drift point")} <b>${L("dur_onset_km") ? num(L("dur_onset_km").value, 1) + " km" : "–"}</b></span>
+          <span class="chip">${t("long runs without drift")} <b>${L("dur_held_frac") ? Math.round(L("dur_held_frac").value * 100) + "%" : "–"}</b></span>
+          <span class="chip">${t("longest without drift")} <b>${L("dur_longest_held_km") ? num(L("dur_longest_held_km").value, 1) + " km" : "–"}</b></span>
+          <span class="chip">${t("median decoupling")} <b>${L("dur_decoupling_pct") ? num(L("dur_decoupling_pct").value, 1) + "%" : "–"}</b></span>
+        </div><div class="chart short" id="c-pdur"></div></div>` : ""}`;
+
+    el.querySelectorAll<HTMLElement>("[data-race]").forEach((c) => c.addEventListener("click", () => go("predictions", c.dataset.race)));
+
+    // models compared: dot + whisker per model
+    const mrows = [
+      [t("Performance (CS/D′)"), a, C.violet], [t("Physiological (HR)"), b, C.green], [t("Pulse blend"), r, C.cyan],
+      ...(gl ? [["Garmin", { value: gl.value, lo: null, hi: null }, C.amber]] : []),
+    ] as [string, Row | undefined, string][];
+    const allT = mrows.flatMap((m) => [m[1]?.value, m[1]?.lo, m[1]?.hi]).filter((x): x is number => x != null);
+    const span = Math.max(...allT) - Math.min(...allT) || 60;
+    chart($("#c-models"), {
+      grid: { left: 150, right: 70, top: 10, bottom: 30 },
+      tooltip: { trigger: "item", formatter: (p: any) => `${p.name}: ${hms(p.value[0])}` },
+      xAxis: { type: "value", min: Math.floor(Math.min(...allT) - span * 0.08), max: Math.ceil(Math.max(...allT) + span * 0.08), splitNumber: 4, axisLabel: { formatter: (x: number) => hms(x) } },
+      yAxis: { type: "category", data: mrows.map((m) => m[0]), inverse: true },
+      series: [
+        { type: "custom", data: mrows.map((m, i) => [i, m[1]?.lo, m[1]?.hi]), tooltip: { show: false },
+          renderItem: (_p: any, api: any) => {
+            if (api.value(1) == null) return;
+            const p0 = api.coord([api.value(1), api.value(0)]), p1 = api.coord([api.value(2), api.value(0)]);
+            return { type: "group", children: [
+              { type: "line", shape: { x1: p0[0], y1: p0[1], x2: p1[0], y2: p1[1] }, style: { stroke: C.text3, lineWidth: 2 } },
+              { type: "line", shape: { x1: p0[0], y1: p0[1] - 6, x2: p0[0], y2: p0[1] + 6 }, style: { stroke: C.text3, lineWidth: 2 } },
+              { type: "line", shape: { x1: p1[0], y1: p1[1] - 6, x2: p1[0], y2: p1[1] + 6 }, style: { stroke: C.text3, lineWidth: 2 } }] };
+          } },
+        { type: "scatter", symbolSize: 14, data: mrows.map((m) => ({ name: m[0], value: [m[1]?.value ?? null, m[0]], itemStyle: { color: m[2], shadowBlur: 12, shadowColor: m[2] } })),
+          label: { show: true, position: "right", color: C.text, formatter: (p: any) => hms(p.value[0]) } },
+      ],
+    });
+
+    // over time
+    const ser = (m: string) => est.filter((e) => e.metric === m).map((e) => [e.date, e.value]);
+    const blend = est.filter((e) => e.metric === `pred_${k}_s`);
+    chart($("#c-ptime"), {
+      tooltip: { trigger: "axis", valueFormatter: (x: number) => hms(x) }, legend: { top: 0, right: 0, data: [t("Pulse blend"), t("Performance (CS/D′)"), t("Physiological (HR)"), "Garmin"] }, grid: { top: 36, left: 64 },
+      xAxis: { type: "time" }, yAxis: { type: "value", scale: true, inverse: true, axisLabel: { formatter: (x: number) => hms(x) } },
+      series: [
+        ...band("band", blend.map((e) => [e.date, e.lo]), blend.map((e) => [e.date, e.hi]), C.cyan),
+        glowLine(t("Pulse blend"), blend.map((e) => [e.date, e.value]), C.cyan),
+        glowLine(t("Performance (CS/D′)"), ser(`pred_cs_${k}_s`), C.violet, false, { lineStyle: { width: 1, color: C.violet, opacity: 0.6 } }),
+        glowLine(t("Physiological (HR)"), ser(`pred_hr_${k}_s`), C.green, false, { lineStyle: { width: 1, color: C.green, opacity: 0.6 } }),
+        glowLine("Garmin", G(k).map((g) => [g.date, g.value]), C.amber, false, { lineStyle: { width: 1.5, type: "dashed", color: C.amber } }),
+      ],
+    });
+
+    // performance evidence
+    const cs = L("cs_mps")?.value, dp = L("dprime_m")?.value;
+    const fmtDur = (x: number) => (x < 60 ? `${x}s` : x < 3600 ? `${Math.round(x / 60)}m` : `${(x / 3600).toFixed(1)}h`);
+    chart($("#c-pmm"), {
+      tooltip: { trigger: "axis", valueFormatter: (x: number) => (x ? minLabel(x) + " /km" : "–") }, legend: { top: 0, right: 0 }, grid: { top: 36, left: 56 },
+      xAxis: { type: "log", min: 60, max: 12000, axisLabel: { formatter: fmtDur } },
+      yAxis: { type: "value", inverse: true, scale: true, axisLabel: { formatter: minLabel } },
+      series: [
+        glowLine(t("Last 90 days"), mmRows.filter((x) => x.duration_s >= 60).map((x) => [x.duration_s, minkm(x.recent)]), C.cyan),
+        { name: t("Maximal efforts used for critical speed"), type: "scatter", symbolSize: 11, data: env.map((e) => [e.duration_s, minkm(e.value)]), itemStyle: { color: C.violet } },
+        glowLine("CS + D′/t", cs ? mmRows.filter((x) => x.duration_s >= 120 && x.duration_s <= 3600).map((x) => [x.duration_s, minkm(cs + dp / x.duration_s)]) : [], C.amber, false, { lineStyle: { width: 1.5, type: "dashed", color: C.amber } }),
+        ...(r ? [{ name: t(label), type: "scatter", symbol: "diamond", symbolSize: 16, data: [[r.value, minkm(v)]], itemStyle: { color: C.text, shadowBlur: 14, shadowColor: C.cyan } }] : []),
+      ],
+    });
+
+    // physiological evidence
+    const xs = seg.map((x) => minkm(x.gap_mps)!).filter(Boolean);
+    const lineX = xs.length ? [Math.min(...xs), Math.max(...xs, v ? minkm(v)! : 0)] : [];
+    const hrOf = (mk: number) => (fit ? fit.a + fit.b * (1000 / (mk * 60)) : null);
+    chart($("#c-phys"), {
+      tooltip: { trigger: "item", formatter: (p: any) => `${minLabel(p.value[0])} /km · ${Math.round(p.value[1])} bpm` },
+      xAxis: { type: "value", scale: true, inverse: true, name: "GAP min/km", nameLocation: "middle", nameGap: 26, axisLabel: { formatter: minLabel } },
+      yAxis: { type: "value", scale: true, name: "HR" },
+      series: [
+        { type: "scatter", symbolSize: 5, data: seg.map((x) => [minkm(x.gap_mps), x.hr]), itemStyle: { color: C.cyan, opacity: 0.4 } },
+        ...(fit ? [{ type: "line", showSymbol: false, data: lineX.map((x) => [x, hrOf(x)]), lineStyle: { color: C.violet, width: 2 } }] : []),
+        ...(v ? [{ type: "scatter", symbol: "diamond", symbolSize: 18, data: [[minkm(v), L(`pace_${k}_hr_start`)?.value]], itemStyle: { color: C.text, shadowBlur: 14, shadowColor: C.cyan },
+          markLine: { symbol: "none", lineStyle: { color: C.coral, type: "dashed" }, label: { color: C.coral, position: "insideStartTop", formatter: (p: any) => p.name }, data: [
+            { yAxis: L(`pace_${k}_hr_late`)?.value, name: t("HR late in the race") }, { yAxis: L("lt2_hr")?.value, name: "LT2", lineStyle: { color: C.violet } }] } }] : []),
+      ],
+    });
+
+    if (k === "half" || k === "marathon") {
+      const dur: Row[] = ld.durability;
+      chart($("#c-pdur"), {
+        tooltip: { trigger: "item", formatter: (p: any) => `${p.data[2]} · ${p.data[3] ?? ""}<br>${p.data[4] ? t("drift from km") + " " + p.data[1].toFixed(1) : t("no drift over") + " " + p.data[1].toFixed(1) + " km"}` },
+        xAxis: { type: "time" }, yAxis: { type: "value", name: "km" },
+        series: [{ type: "scatter", symbolSize: 9, data: dur.map((x) => [x.date, x.drift_onset_km ?? x.distance_km, x.date, x.name, x.drift_onset_km != null]),
+          itemStyle: { color: (p: any) => (p.data[4] ? C.amber : C.green) },
+          markLine: { symbol: "none", lineStyle: { color: C.cyan, type: "dashed" }, label: { color: C.cyan, formatter: t(label) }, data: [{ yAxis: dist / 1000 }] } }],
+      });
+    }
+  },
+
   async load(el) {
     const d = await call<Row>("load");
     const daily: Row[] = d.daily;
@@ -807,16 +971,24 @@ async function readinessCard(date: string): Promise<string> {
   const flags: string[] = JSON.parse(r.flags || "[]");
   const col = r.readiness >= 70 ? C.green : r.readiness >= 45 ? C.amber : C.red;
   const comp = (label: string, v: number | null) => `<div class="comp"><span>${t(label)}</span><b style="color:${v == null ? C.text3 : v >= 0 ? C.green : C.coral}">${v == null ? "–" : (v > 0 ? "+" : "") + v.toFixed(0)}</b></div>`;
+  const heavy = r.load_prev != null && r.ctl ? r.load_prev / r.ctl : null;
+  const legs = (heavy != null && heavy > 1.5) || (r.tsb != null && r.tsb < -15);
+  const advice = r.readiness < 45 ? t("Overnight recovery is below your norm: prefer an easy day or rest.")
+    : legs ? t("Your body recovered well overnight, but recent load is still in your legs: keep today easy.")
+    : t("Recovered and not carrying excess load: train as planned.");
+  const tsbLabel = (x: number) => (x > 15 ? t("Fresh") : x > 5 ? t("Ready to race") : x > -10 ? t("Neutral") : x > -30 ? t("Productive fatigue") : t("High fatigue"));
   return `<div class="card ready" style="margin-top:12px">
-    <div class="ring" style="--p:${r.readiness};--c:${col}"><div><b>${Math.round(r.readiness)}</b><span>${t("readiness")}</span></div></div>
-    <div class="ready-body"><h3 style="margin:0 0 6px">${t("Pulse readiness")} ${info("readiness")}</h3>
-      <div class="comps">${comp("HRV", r.r_hrv)}${comp("Resting HR", r.r_rhr)}${comp("Sleep", r.r_sleep)}${comp("Form (TSB)", r.r_load)}</div>
+    <div class="ring" style="--p:${r.readiness};--c:${col}"><div><b>${Math.round(r.readiness)}</b><span>${t("recovery")}</span></div></div>
+    <div class="ready-body"><h3 style="margin:0 0 6px">${t("Overnight recovery")} ${info("readiness")}</h3>
+      <div class="comps" style="grid-template-columns:repeat(3,1fr)">${comp("HRV", r.r_hrv)}${comp("Resting HR", r.r_rhr)}${comp("Sleep", r.r_sleep)}</div>
       <div class="chips" style="margin-top:10px">
         <span class="chip">HRV 7d <b>${num(r.hrv_ln7)}</b> ms · ${t("normal")} ${num(r.hrv_band_lo)}–${num(r.hrv_band_hi)}</span>
         <span class="chip">${t("sleep debt")} <b>${num(r.sleep_debt_h, 1)} h</b></span>
-        <span class="chip">${t("sleep need")} <b>${num(r.sleep_need_h, 1)} h</b></span>
+        <span class="chip">${t("yesterday's load")} <b>${num(r.load_prev)}</b>${heavy != null ? ` (${heavy.toFixed(1)}× ${t("your daily average")})` : ""}</span>
+        <span class="chip">${t("Form (TSB)")} <b>${r.tsb != null ? (r.tsb > 0 ? "+" : "") + num(r.tsb) : "–"}</b> ${r.tsb != null ? tsbLabel(r.tsb) : ""}</span>
       </div>
-      ${flags.length ? `<div class="flags">${flags.map((f) => `<div class="flag bad">⚠ ${t(FLAG_TEXT[f] ?? f)}</div>`).join("")}</div>` : `<div class="flags"><span class="flag good">${t("No warning signs")}</span></div>`}
+      <div class="advice ${legs || r.readiness < 45 ? "warn" : "good"}">${advice}</div>
+      ${flags.length ? `<div class="flags">${flags.map((f) => `<div class="flag bad">⚠ ${t(FLAG_TEXT[f] ?? f)}</div>`).join("")}</div>` : ""}
     </div></div>`;
 }
 

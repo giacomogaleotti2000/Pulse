@@ -200,17 +200,19 @@ export const DOCS_IT: Record<string, Partial<MetricDoc>> = {
     confidence: "Servono alcuni lunghi costanti. Caldo, salite e rifornimento la influenzano; confronta corse simili.",
   },
   readiness: {
-    name: "Prontezza Pulse",
-    short: "La prontezza ad allenarti oggi, rispetto ai tuoi valori di riferimento.",
+    name: "Recupero notturno",
+    short: "Quanto bene il corpo ha recuperato durante la notte, rispetto ai tuoi valori normali.",
     represents:
-      "Un punteggio trasparente da 0 a 100 basato su HRV notturna, frequenza cardiaca a riposo, sonno e condizione attuale. Ogni componente è visibile, così capisci perché è alto o basso. Gli avvisi evidenziano situazioni su cui intervenire.",
+      "Un punteggio 0–100 del recupero autonomico e del sonno: HRV, FC a riposo e sonno dell'ultima notte confrontati con la tua norma. Non è la prontezza all'allenamento. La fatica muscolare di una seduta dura non si vede nell'HRV o nel sonno del mattino dopo, quindi il carico di ieri e la condizione sono mostrati a parte, e il consiglio li combina.",
     computed: [
-      "HRV: ln(HRV notturna). L'ultima notte e la media a 7 giorni si confrontano con media e deviazione standard degli ultimi 60 giorni. La banda normale è la media a 60 giorni ± 0,5 deviazioni standard.",
+      "HRV: ln(HRV notturna). L'ultima notte e la media a 7 giorni si confrontano con media e deviazione standard a 60 giorni. La banda normale è la media a 60 giorni ± 0,5 deviazioni standard.",
       "FC a riposo: media a 3 giorni rispetto a media e deviazione standard a 60 giorni.",
-      "Sonno: l'ultima notte rispetto alla tua media a 60 giorni; fabbisogno = mediana a 60 giorni (almeno 7 h); debito = somma delle carenze delle ultime 7 notti.",
-      "Punteggio = 60 + 12·z(HRV) − 10·z(FC riposo) + 8·z(sonno) − una penalità di fatica quando la condizione è sotto −15, limitato tra 0 e 100.",
+      "Sonno: ultima notte rispetto alla tua media a 60 giorni; fabbisogno = mediana a 60 giorni (almeno 7 h); debito = somma delle carenze delle ultime 7 notti.",
+      "Punteggio = 60 + 12·z(HRV) − 10·z(FC riposo) + 8·z(sonno), limitato tra 0 e 100.",
+      "Consiglio: se il punteggio è buono ma il carico di ieri era oltre 1,5× la tua media giornaliera (forma) o la condizione è sotto −15, il carico è ancora nelle gambe: tieni la giornata facile.",
       "Avvisi: HRV sotto la banda per 3+ giorni; HRV bassa e FC a riposo alta insieme (possibile malattia o sovraccarico); debito di sonno oltre 5 h; ACWR oltre 1,5.",
     ],
-    confidence: "Servono circa 3 settimane di dati notturni per costruire i riferimenti. I pesi sono un punto di partenza e verranno calibrati su come vanno davvero le tue corse.",
+    formula: "recupero = 60 + 12·z_HRV − 10·z_FC + 8·z_sonno",
+    confidence: "Servono circa 3 settimane di dati notturni per costruire i riferimenti.",
   },
 };

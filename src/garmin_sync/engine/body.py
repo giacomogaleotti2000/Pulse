@@ -4,8 +4,9 @@
   Kiviniemi approach); the normal band is the 60-day mean +/- 0.5 SD. z = (ln7 - mean60) / sd60.
 - Resting HR: same baseline method; z > 0 means higher than usual.
 - Sleep: personal need = 60-day median nightly sleep (floor 7 h); debt = 7-night sum of shortfalls.
-- Pulse readiness (0-100): 60 + 12 z_hrv(last night vs 60 d) - 10 z_rhr + 8 z_sleep(last night)
-  - fatigue penalty when form (TSB) is below -15, clipped to 0-100. Every component is stored.
+- Overnight recovery (0-100): 60 + 12 z_hrv(last night vs 60 d) - 10 z_rhr + 8 z_sleep(last night),
+  clipped to 0-100. It describes how the body recovered overnight (autonomic state and sleep),
+  not muscular fatigue: training load is reported next to it (form and yesterday's load), not mixed in.
 - Flags: HRV below band for 3+ days; HRV low AND RHR high together (possible illness or
   overreach); sleep debt > 5 h; ACWR > 1.5 (load spike).
 - Load -> recovery lag: correlation of daily load with the HRV z-score 1-3 days later.
@@ -26,7 +27,7 @@ CREATE TABLE IF NOT EXISTS body_daily (
   rhr REAL, rhr_base REAL, rhr_z REAL,
   sleep_h REAL, sleep_need_h REAL, sleep_debt_h REAL, sleep_z REAL,
   tsb REAL, readiness REAL, r_hrv REAL, r_rhr REAL, r_sleep REAL, r_load REAL,
-  flags TEXT
+  flags TEXT, load_prev REAL, ctl REAL
 );
 CREATE TABLE IF NOT EXISTS body_stats (
   key TEXT PRIMARY KEY, value REAL, detail TEXT
@@ -44,9 +45,9 @@ def compute(con: sqlite3.Connection) -> int:
     if d.empty:
         return 0
     try:
-        ld = pd.read_sql("SELECT date, load, tsb, acwr FROM load_daily", con)
+        ld = pd.read_sql("SELECT date, load, tsb, acwr, ctl FROM load_daily", con)
     except Exception:
-        ld = pd.DataFrame(columns=["date", "load", "tsb", "acwr"])
+        ld = pd.DataFrame(columns=["date", "load", "tsb", "acwr", "ctl"])
     d = d.merge(ld, on="date", how="left").set_index(pd.to_datetime(d["date"]))
     d = d.asfreq("D")
     d["date"] = d.index.strftime("%Y-%m-%d")
@@ -73,7 +74,8 @@ def compute(con: sqlite3.Connection) -> int:
     r_rhr = -10 * rhr_z.clip(-2.5, 2.5)
     r_sleep = 8 * s_z.clip(-2.5, 2.5)
     r_load = -(((-15 - tsb).clip(lower=0)) * 0.6).clip(upper=20)
-    readiness = (60 + r_hrv.fillna(0) + r_rhr.fillna(0) + r_sleep.fillna(0) + r_load.fillna(0)).clip(0, 100)
+    readiness = (60 + r_hrv.fillna(0) + r_rhr.fillna(0) + r_sleep.fillna(0)).clip(0, 100)
+    load_prev = d["load"].shift(1)
     readiness = readiness.where(hrv_night_z.notna() | rhr_z.notna())
 
     band_lo = np.exp(base - 0.5 * sd)
@@ -95,9 +97,12 @@ def compute(con: sqlite3.Connection) -> int:
         vals = [d["hrv_last_night"].iloc[i], np.exp(ln7.iloc[i]), np.exp(base.iloc[i]), band_lo.iloc[i], band_hi.iloc[i],
                 hrv_z.iloc[i], hrv_night_z.iloc[i], rhr.iloc[i], rbase.iloc[i], rhr_z.iloc[i], sh.iloc[i], need.iloc[i],
                 debt.iloc[i], s_z.iloc[i], tsb.iloc[i], readiness.iloc[i], r_hrv.iloc[i], r_rhr.iloc[i], r_sleep.iloc[i], r_load.iloc[i]]
-        rows.append((d["date"].iloc[i], *[None if v is None or pd.isna(v) else float(v) for v in vals], json.dumps(f)))
-    con.execute("DELETE FROM body_daily")
-    con.executemany("INSERT INTO body_daily VALUES (" + ",".join("?" * 22) + ")", rows)
+        tail = [load_prev.iloc[i], d["ctl"].iloc[i]]
+        rows.append((d["date"].iloc[i], *[None if v is None or pd.isna(v) else float(v) for v in vals], json.dumps(f),
+                     *[None if v is None or pd.isna(v) else float(v) for v in tail]))
+    con.execute("DROP TABLE IF EXISTS body_daily")
+    con.executescript(SCHEMA)
+    con.executemany("INSERT INTO body_daily VALUES (" + ",".join("?" * 24) + ")", rows)
 
     # Load -> recovery: how strongly a day's load predicts lower HRV 1-3 days later
     con.execute("DELETE FROM body_stats")

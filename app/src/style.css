@@ -198,3 +198,14 @@ tr.click:hover td { background: rgba(56, 232, 255, 0.05); }
 .comp b { font-family: var(--mono); }
 .flags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .flags .flag { font-size: 12px; padding: 4px 10px; }
+
+.advice { margin-top: 12px; padding: 10px 14px; border-radius: 10px; font-size: 14px; line-height: 1.45; }
+.advice.good { background: rgba(74, 222, 128, 0.08); border: 1px solid rgba(74, 222, 128, 0.25); color: var(--text); }
+.advice.warn { background: rgba(255, 181, 71, 0.08); border: 1px solid rgba(255, 181, 71, 0.3); color: var(--text); }
+
+.kpi.pick { cursor: pointer; }
+.kpi.pick:hover { border-color: var(--line-hi); }
+.plan { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.plan > div { padding: 12px 14px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
+.plan span { font-size: 11px; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.08em; }
+.plan b { font-size: 20px; font-family: var(--mono); font-weight: 500; }

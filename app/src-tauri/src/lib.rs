@@ -349,6 +349,20 @@ fn body() -> Result<Value, String> {
 }
 
 #[tauri::command]
+fn predictions() -> Result<Value, String> {
+    Ok(json!({
+        "garmin": rows("SELECT date, metric, value FROM metrics WHERE metric LIKE 'race_pred_%' ORDER BY date", &[])?,
+        "cs_detail": rows("SELECT detail FROM estimates WHERE metric = 'cs_mps' ORDER BY date DESC LIMIT 1", &[])?,
+        "hr_fit": rows("SELECT detail FROM estimates WHERE metric = 'hr_speed_slope' ORDER BY date DESC LIMIT 1", &[])?,
+        "laps": rows(&format!(
+            "SELECT a.activity_id, a.date, a.name, l.lap_index, l.distance_m, l.duration_s, l.avg_speed_mps, l.avg_hr,
+                    SUM(l.distance_m) OVER (PARTITION BY l.activity_id ORDER BY l.lap_index) - l.distance_m AS start_m
+             FROM laps l JOIN activities a USING(activity_id)
+             WHERE a.type IN {RUN_TYPES} AND a.date > date('now','-120 day') ORDER BY a.date, l.lap_index"), &[])?,
+    }))
+}
+
+#[tauri::command]
 fn days_with_detail() -> Result<Value, String> {
     let dir = profile_dir().join("raw/daily");
     let Ok(rd) = std::fs::read_dir(dir) else { return Ok(json!([])) };
@@ -412,7 +426,7 @@ async fn run_sync(app: AppHandle) -> Result<i32, String> {
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            overview, estimates, zones, mean_max, segments, run_features, dfa, activities, activity, daily, day, days_with_detail, run_sync, profiles, set_profile, add_profile, load, body
+            overview, estimates, zones, mean_max, segments, run_features, dfa, activities, activity, daily, day, days_with_detail, run_sync, profiles, set_profile, add_profile, load, body, predictions
         ])
         .run(tauri::generate_context!())
         .expect("error while running Pulse");
@@ -445,6 +459,7 @@ pub fn serve(port: u16) {
             "profiles" => profiles(),
             "load" => load(),
             "body" => body(),
+            "predictions" => predictions(),
             other => Err(format!("unknown command {other}")),
         };
         let cors = tiny_http::Header::from_bytes("Access-Control-Allow-Origin", "*").unwrap();
