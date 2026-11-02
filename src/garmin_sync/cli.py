@@ -36,6 +36,7 @@ def cmd_sync(args) -> None:
     finally:
         auth.persist(g)
     print("Building database...", build.build())
+    print("Running models...", engine_run())
     print("Writing analysis/ ...", export.export())
 
 
@@ -43,7 +44,18 @@ def cmd_build(args) -> None:
     from . import build, export
 
     print(build.build(rebuild_samples=args.samples))
+    print(engine_run(force=args.samples))
     print(export.export())
+
+
+def engine_run(force: bool = False) -> dict:
+    from .engine.run import run
+
+    return run(force_features=force)
+
+
+def cmd_models(args) -> None:
+    print(engine_run(force=args.force))
 
 
 def cmd_export(args) -> None:
@@ -77,6 +89,10 @@ def main() -> None:
     b = sub.add_parser("build", help="rebuild SQLite + exports from data/raw (offline)")
     b.add_argument("--samples", action="store_true", help="re-parse all FIT files")
     b.set_defaults(func=cmd_build)
+
+    m = sub.add_parser("models", help="recompute features and our estimates (offline)")
+    m.add_argument("--force", action="store_true", help="recompute features for all runs")
+    m.set_defaults(func=cmd_models)
 
     sub.add_parser("export", help="rewrite analysis/ from the DB").set_defaults(func=cmd_export)
 

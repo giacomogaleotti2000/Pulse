@@ -1,0 +1,207 @@
+"""Personal threshold models, computed from our own features (not Garmin's numbers).
+
+Every estimate is stored in the `estimates` table with a 95% band, the number of
+data points used and the method, so it can be audited and compared with Garmin.
+
+Methods
+- Critical speed (CS) and D' : 2-parameter linear model distance = CS*t + D' fitted to
+  the mean-max GAP envelope (3-20 min) over a rolling window. CS ~ maximal metabolic
+  steady state, i.e. the upper (LT2) threshold. Same model on power gives CP and W'.
+- HR-speed relation: robust linear fit of HR vs GAP speed on steady segments.
+  LT2 HR = HR predicted at CS. Pace at a fixed HR = efficiency trend.
+- Aerobic threshold (LT1/AeT): Friel/Uphill-Athlete drift test applied to every steady
+  long run: the HR at which Pa:HR decoupling crosses 5%, from a fit of decoupling vs HR.
+- Zones: anchored to LT1 and CS, HR boundaries mapped through the personal HR-speed fit.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import date, timedelta
+
+import numpy as np
+import pandas as pd
+
+CS_DURATIONS = [180, 240, 300, 420, 600, 720, 900, 1200]
+RNG = np.random.default_rng(7)
+
+
+def _linfit(x: np.ndarray, y: np.ndarray):
+    """OLS y = a + b x with standard errors."""
+    X = np.column_stack([np.ones_like(x), x])
+    beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+    resid = y - X @ beta
+    dof = max(1, len(x) - 2)
+    s2 = resid @ resid / dof
+    cov = s2 * np.linalg.inv(X.T @ X)
+    ss_tot = ((y - y.mean()) ** 2).sum()
+    r2 = 1 - (resid @ resid) / ss_tot if ss_tot > 0 else float("nan")
+    return beta, np.sqrt(np.diag(cov)), r2
+
+
+def _robust_linfit(x: np.ndarray, y: np.ndarray, iters: int = 3):
+    """OLS with two passes of 2.5-sigma outlier trimming."""
+    keep = np.ones(len(x), bool)
+    for _ in range(iters):
+        beta, se, r2 = _linfit(x[keep], y[keep])
+        resid = y - (beta[0] + beta[1] * x)
+        sd = resid[keep].std()
+        new = np.abs(resid) < 2.5 * sd
+        if (new == keep).all():
+            break
+        keep = new
+    return beta, se, r2, keep
+
+
+# ---------------------------------------------------------------- critical speed
+
+def critical_speed(mm: pd.DataFrame, as_of: date, max_hr: float | None = None, col: str = "gap_mps",
+                   windows: tuple[int, ...] = (90, 120, 180)) -> dict | None:
+    """CS from the envelope of *maximal* efforts only.
+
+    An effort counts as maximal when its mean HR reaches 88% of max HR (lag-tolerant for
+    3-5 min efforts: 85%). Submaximal training efforts bias CS low, so the window widens
+    (90 -> 120 -> 180 days) until at least 4 durations have a valid maximal effort.
+    """
+    for window_days in windows:
+        w = mm[(mm["date"] > (as_of - timedelta(days=window_days)).isoformat()) & (mm["date"] <= as_of.isoformat())]
+        w = w[w["duration_s"].isin(CS_DURATIONS)].dropna(subset=[col])
+        if max_hr:
+            need = np.where(w["duration_s"] <= 300, 0.85, 0.88) * max_hr
+            w = w[w["hr"] >= need]
+        if w.empty:
+            continue
+        env = w.loc[w.groupby("duration_s")[col].idxmax()]
+        if len(env) >= 4:
+            break
+    else:
+        return None
+    t = env["duration_s"].to_numpy(float)
+    d = (env[col] * env["duration_s"]).to_numpy(float)  # metres (or joules/kg-free for power: W*s)
+    beta, se, r2 = _linfit(t, d)
+    cs, dprime = beta[1], beta[0]
+    if cs <= 0 or dprime < 0:
+        return None
+    return {
+        "cs": cs, "cs_lo": cs - 1.96 * se[1], "cs_hi": cs + 1.96 * se[1],
+        "dprime": dprime, "r2": r2, "n": len(env), "window_days": window_days,
+        "envelope": [{"duration_s": int(r.duration_s), "value": float(getattr(r, col)), "activity_id": int(r.activity_id), "date": r.date}
+                     for r in env.itertuples()],
+    }
+
+
+# ---------------------------------------------------------------- HR vs speed
+
+def hr_speed(seg: pd.DataFrame, as_of: date, window_days: int = 60) -> dict | None:
+    w = seg[(seg["date"] > (as_of - timedelta(days=window_days)).isoformat()) & (seg["date"] <= as_of.isoformat())]
+    w = w[(w["grade"].abs() < 0.04) & w["hr"].between(90, 210)]
+    if len(w) < 12 or w["gap_mps"].std() < 0.15:
+        return None
+    x, y = w["gap_mps"].to_numpy(), w["hr"].to_numpy()
+    beta, se, r2, keep = _robust_linfit(x, y)
+    # bootstrap for prediction bands
+    boots = []
+    idx = np.flatnonzero(keep)
+    for _ in range(200):
+        b = RNG.choice(idx, len(idx))
+        bb, _, _ = _linfit(x[b], y[b])
+        boots.append(bb)
+    return {"a": beta[0], "b": beta[1], "r2": r2, "n": int(keep.sum()), "boots": np.array(boots),
+            "x_range": (float(x.min()), float(x.max()))}
+
+
+def hr_at(fit: dict, speed: float) -> tuple[float, float, float]:
+    vals = fit["boots"][:, 0] + fit["boots"][:, 1] * speed
+    return fit["a"] + fit["b"] * speed, float(np.percentile(vals, 2.5)), float(np.percentile(vals, 97.5))
+
+
+def speed_at(fit: dict, hr: float) -> tuple[float, float, float]:
+    vals = (hr - fit["boots"][:, 0]) / fit["boots"][:, 1]
+    return (hr - fit["a"]) / fit["b"], float(np.percentile(vals, 2.5)), float(np.percentile(vals, 97.5))
+
+
+def lt2_hr_direct(seg: pd.DataFrame, cs: float, as_of: date, window_days: int = 120) -> dict | None:
+    """Median HR (second half of each window) of steady segments run at 95-103% of CS."""
+    w = seg[(seg["date"] > (as_of - timedelta(days=window_days)).isoformat()) & (seg["date"] <= as_of.isoformat())]
+    w = w[w["gap_mps"].between(0.95 * cs, 1.03 * cs) & (w["grade"].abs() < 0.04)]
+    if len(w) < 3:
+        return None
+    hr = w["hr"].to_numpy()
+    boots = [np.median(RNG.choice(hr, len(hr))) for _ in range(200)]
+    return {"hr": float(np.median(hr)), "lo": float(np.percentile(boots, 2.5)), "hi": float(np.percentile(boots, 97.5)), "n": len(w)}
+
+
+# ---------------------------------------------------------------- aerobic threshold
+
+def aerobic_threshold(runs: pd.DataFrame, as_of: date, window_days: int = 120, limit_pct: float = 5.0) -> dict | None:
+    """HR where decoupling reaches `limit_pct` on steady long runs."""
+    w = runs[(runs["date"] > (as_of - timedelta(days=window_days)).isoformat()) & (runs["date"] <= as_of.isoformat())]
+    w = w.dropna(subset=["decoupling_pct", "dec_hr"])
+    w = w[(w["dec_dur_s"] >= 2700) & (w["gap_cv"] < 0.10) & w["decoupling_pct"].between(-10, 25)]
+    if len(w) < 6 or w["dec_hr"].std() < 3:
+        return None
+    x, y = w["dec_hr"].to_numpy(), w["decoupling_pct"].to_numpy()
+    beta, se, r2, keep = _robust_linfit(x, y)
+    if beta[1] <= 0:
+        # decoupling does not rise with HR in this window: report the highest clean HR instead
+        clean = w[w["decoupling_pct"] < limit_pct]
+        if clean.empty:
+            return None
+        return {"hr": float(clean["dec_hr"].max()), "lo": None, "hi": None, "n": len(w), "method": "max HR with <5% decoupling"}
+    boots = []
+    idx = np.flatnonzero(keep)
+    for _ in range(200):
+        b = RNG.choice(idx, len(idx))
+        bb, _, _ = _linfit(x[b], y[b])
+        if bb[1] > 0:
+            boots.append((limit_pct - bb[0]) / bb[1])
+    hr = (limit_pct - beta[0]) / beta[1]
+    observed_max = float(w["dec_hr"].max())
+    if hr > observed_max + 3:
+        # The crossing lies beyond any long run we have: only a lower bound is honest.
+        clean = w[w["decoupling_pct"] < limit_pct]
+        return {"hr": float(clean["dec_hr"].max()), "lo": float(clean["dec_hr"].max()), "hi": None, "n": len(w), "lower_bound": True,
+                "method": f"lower bound: no steady long run up to this HR exceeded {limit_pct}% decoupling"}
+    lo, hi = (np.percentile(boots, [2.5, 97.5]) if boots else (None, None))
+    return {"hr": float(hr), "lo": float(lo), "hi": float(hi), "n": int(keep.sum()), "slope": float(beta[1]),
+            "method": f"decoupling vs HR fit, {limit_pct}% crossing"}
+
+
+# ---------------------------------------------------------------- zones
+
+ZONES = [  # name, low and high as fraction of CS speed
+    ("Z1 Recovery", 0.0, 0.75),
+    ("Z2 Endurance", 0.75, 0.85),
+    ("Z3 Steady / marathon", 0.85, 0.93),
+    ("Z4 Threshold", 0.93, 1.02),
+    ("Z5 VO2 / severe", 1.02, 9.0),
+]
+
+
+def zones(cs: float, hrfit: dict | None, aet_hr: float | None) -> list[dict]:
+    out = []
+    for name, lo, hi in ZONES:
+        z = {"zone": name, "speed_lo": cs * lo, "speed_hi": cs * hi if hi < 9 else None}
+        if hrfit:
+            z["hr_lo"] = hr_at(hrfit, cs * lo)[0] if lo > 0 else None
+            z["hr_hi"] = hr_at(hrfit, cs * hi)[0] if hi < 9 else None
+        out.append(z)
+    if aet_hr and hrfit:
+        # Place LT1 explicitly, but only when it is physiologically plausible (75-90% of CS);
+        # otherwise the drift test is measuring durability, not LT1, and zones stay CS-based.
+        aet_speed = speed_at(hrfit, aet_hr)[0]
+        if 0.75 * cs <= aet_speed <= 0.90 * cs:
+            out[1]["speed_hi"], out[1]["hr_hi"] = aet_speed, aet_hr
+            out[2]["speed_lo"], out[2]["hr_lo"] = aet_speed, aet_hr
+    return out
+
+
+def pace_str(mps: float | None) -> str:
+    if not mps or mps <= 0 or np.isnan(mps):
+        return ""
+    s = 1000 / mps
+    return f"{int(s // 60)}:{int(round(s % 60)):02d}"
+
+
+def detail(d: dict) -> str:
+    return json.dumps({k: v for k, v in d.items() if k not in ("boots",)}, default=float)

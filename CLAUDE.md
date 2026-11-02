@@ -13,7 +13,9 @@ This repo syncs his Garmin data locally (see README.md).
 ## Training analysis: where to look
 1. `analysis/summary.md`: snapshot (countdown, last 12 weeks, last 14 runs, latest physiology).
 2. `analysis/weekly.csv`, `runs.csv`, `daily.csv`, `metrics.csv`, `laps_recent.csv` (see `analysis/README.md`).
-3. Per-second streams: `sqlite3 data/garmin.db` table `samples` (activity_id, t_s, hr, speed_mps, cadence_spm, altitude_m, power_w, lat/lon...).
-4. Anything else: raw Garmin JSON under `data/raw/`.
+3. Our own model estimates (CS, LT1/LT2, zones, efficiency, decoupling): `analysis/estimates.csv`, `zones.csv`,
+   `run_features.csv`; maths in `src/garmin_sync/engine/models.py`. Recompute offline: `uv run garmin-sync models`.
+4. Per-second streams: `sqlite3 data/garmin.db` table `samples` (activity_id, t_s, hr, speed_mps, cadence_spm, altitude_m, power_w, lat/lon...).
+5. Anything else: raw Garmin JSON under `data/raw/`.
 
 Refresh with `uv run garmin-sync sync` (network) or `uv run garmin-sync build` (offline).

@@ -30,6 +30,21 @@ def load():
 
 
 @st.cache_data(ttl=60)
+def load_engine():
+    con = sqlite3.connect(DB_PATH)
+    try:
+        est = pd.read_sql("SELECT * FROM estimates ORDER BY date", con)
+        zones = pd.read_sql("SELECT * FROM zones_current", con)
+        mm = pd.read_sql("SELECT * FROM run_mean_max", con)
+        seg = pd.read_sql("SELECT * FROM run_segments", con)
+        rf = pd.read_sql("SELECT f.*, a.name FROM run_features f JOIN activities a USING(activity_id)", con)
+    except Exception:
+        est = zones = mm = seg = rf = pd.DataFrame()
+    con.close()
+    return est, zones, mm, seg, rf
+
+
+@st.cache_data(ttl=60)
 def load_activity(aid: int):
     con = sqlite3.connect(DB_PATH)
     s = pd.read_sql("SELECT * FROM samples WHERE activity_id=? ORDER BY t_s", con, params=(aid,))
@@ -67,7 +82,88 @@ mp = metrics[metrics.metric == "race_pred_marathon_s"]
 if not mp.empty:
     c[4].metric("Garmin marathon prediction", _hms(mp.iloc[-1]["value"]))
 
-tab_over, tab_runs, tab_act, tab_rec, tab_fit = st.tabs(["Training load", "Runs", "Activity", "Recovery", "Fitness"])
+tab_ours, tab_over, tab_runs, tab_act, tab_rec, tab_fit = st.tabs(["Our estimates", "Training load", "Runs", "Activity", "Recovery", "Garmin metrics"])
+
+with tab_ours:
+    est, zones, mm, seg, rf = load_engine()
+    if est.empty:
+        st.info("No model estimates yet. Run `uv run garmin-sync models`.")
+    else:
+        def series(m):
+            return est[est.metric == m]
+
+        def band_chart(df, title, transform=lambda v: v, color=BLUE, reverse=False, ref=None, ref_name=None, yaxis=None):
+            fig = go.Figure()
+            if df["lo"].notna().any():
+                fig.add_scatter(x=df["date"], y=transform(df["hi"]), line=dict(width=0), showlegend=False, hoverinfo="skip")
+                fig.add_scatter(x=df["date"], y=transform(df["lo"]), fill="tonexty", fillcolor="rgba(42,120,214,0.15)", line=dict(width=0), name="95% band", hoverinfo="skip")
+            fig.add_scatter(x=df["date"], y=transform(df["value"]), line=dict(width=2, color=color), name="Ours")
+            if ref is not None and not ref.empty:
+                fig.add_scatter(x=ref["date"], y=transform(ref["value"]), line=dict(width=2, color=ORANGE, dash="dot"), name=ref_name)
+            fig.update_layout(title=title, height=300, margin=dict(l=10, r=10, t=40, b=10), hovermode="x unified", yaxis_title=yaxis)
+            if reverse:
+                fig.update_yaxes(autorange="reversed")
+            return fig
+
+        last = est[est.date == est.date.max()].set_index("metric")
+        k = st.columns(5)
+        def val(m):
+            return last.loc[m, "value"] if m in last.index else None
+        if val("cs_mps"):
+            k[0].metric("Critical speed", f"{_pace(1000 / val('cs_mps'))} /km", help=last.loc["cs_mps", "method"])
+        if val("lt2_hr"):
+            k[1].metric("LT2 HR (ours)", f"{val('lt2_hr'):.0f}", delta=f"{val('lt2_hr') - val('garmin_lthr'):+.0f} vs Garmin" if val("garmin_lthr") else None, delta_color="off")
+        if val("cp_w"):
+            k[2].metric("Critical power", f"{val('cp_w'):.0f} W", delta=f"{val('cp_w') - val('garmin_ftp_w'):+.0f} vs Garmin FTP" if val("garmin_ftp_w") else None, delta_color="off")
+        if val("dprime_m"):
+            k[3].metric("D′", f"{val('dprime_m'):.0f} m", help="Distance you can cover above CS before exhaustion")
+        if val("speed_at_145"):
+            k[4].metric("Pace @145 bpm", f"{_pace(1000 / val('speed_at_145'))} /km", help="Efficiency: GAP pace at a fixed HR")
+
+        pace_min = lambda v: 1000 / v / 60
+        a, b = st.columns(2)
+        a.plotly_chart(band_chart(series("cs_mps"), "Critical speed (min/km, GAP)", pace_min, reverse=True), use_container_width=True)
+        b.plotly_chart(band_chart(series("lt2_hr"), "LT2 heart rate", ref=series("garmin_lthr"), ref_name="Garmin LTHR"), use_container_width=True)
+        a.plotly_chart(band_chart(series("speed_at_145"), "Pace at 145 bpm (efficiency)", pace_min, color=AQUA, reverse=True), use_container_width=True)
+        b.plotly_chart(band_chart(series("cp_w"), "Critical power (W)", ref=series("garmin_ftp_w"), ref_name="Garmin FTP"), use_container_width=True)
+
+        st.subheader("Personal zones")
+        if not zones.empty:
+            b = lambda v: "…" if v is None or pd.isna(v) or v == "" else (f"{v:.0f}" if isinstance(v, float) else v)
+            z = zones.assign(pace=[f"{b(a)} → {b(c)}" for a, c in zip(zones["pace_slow"], zones["pace_fast"])],
+                             hr=[f"{b(a)} → {b(c)}" for a, c in zip(zones["hr_lo"], zones["hr_hi"])])
+            st.dataframe(z[["zone", "pace", "hr"]], hide_index=True, use_container_width=True)
+            st.caption("Anchored to critical speed (pace) and mapped to HR through your own HR-speed relation from steady segments.")
+
+        c1, c2 = st.columns(2)
+        if not mm.empty:
+            cutoff = (pd.Timestamp.today() - pd.Timedelta(days=90)).date().isoformat()
+            year = (pd.Timestamp.today() - pd.Timedelta(days=365)).date().isoformat()
+            cur = mm[mm.date > cutoff].groupby("duration_s")["gap_mps"].max().reset_index().assign(period="last 90 days")
+            prev = mm[(mm.date > year) & (mm.date <= cutoff)].groupby("duration_s")["gap_mps"].max().reset_index().assign(period="previous 9 months")
+            curve = pd.concat([cur, prev])
+            curve["pace"] = 1000 / curve["gap_mps"] / 60
+            fig = px.line(curve, x="duration_s", y="pace", color="period", log_x=True, markers=True, title="Best-effort curve (GAP pace)", color_discrete_sequence=[BLUE, "#9ec5f0"])
+            fig.update_yaxes(autorange="reversed", title="min/km")
+            fig.update_xaxes(title="duration (s)")
+            fig.update_layout(height=340, margin=dict(l=10, r=10, t=40, b=10))
+            c1.plotly_chart(fig, use_container_width=True)
+        if not seg.empty:
+            s60 = seg[(seg.date > (pd.Timestamp.today() - pd.Timedelta(days=60)).date().isoformat()) & (seg.grade.abs() < 0.04)]
+            s60 = s60.assign(pace=1000 / s60["gap_mps"] / 60)
+            fig = px.scatter(s60, x="pace", y="hr", title="HR vs pace, steady segments (60 d)", opacity=0.6, color_discrete_sequence=[BLUE])
+            fig.update_xaxes(autorange="reversed", title="GAP pace (min/km)")
+            fig.update_layout(height=340, margin=dict(l=10, r=10, t=40, b=10))
+            c2.plotly_chart(fig, use_container_width=True)
+        if not rf.empty:
+            lr = rf.dropna(subset=["decoupling_pct"]).query("dec_dur_s >= 2700 and gap_cv < 0.10").sort_values("date")
+            fig = px.scatter(lr, x="dec_hr", y="decoupling_pct", hover_data=["date", "name"], title="Long steady runs: decoupling vs average HR",
+                             color=pd.to_datetime(lr["date"]).dt.year.astype(str), color_discrete_sequence=[BLUE, ORANGE, AQUA])
+            fig.add_hline(y=5, line_dash="dot", line_color="#888")
+            fig.update_layout(height=340, margin=dict(l=10, r=10, t=40, b=10), xaxis_title="avg HR", yaxis_title="Pa:HR decoupling %")
+            st.plotly_chart(fig, use_container_width=True)
+        with st.expander("All estimates (latest) and methods"):
+            st.dataframe(last.reset_index()[["metric", "value", "lo", "hi", "n", "method"]], hide_index=True, use_container_width=True)
 
 with tab_over:
     if wk.empty:

@@ -1,0 +1,178 @@
+"""Compute features (cached per activity) and the estimates timeline into the DB."""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from datetime import date, timedelta
+
+import numpy as np
+import pandas as pd
+
+from ..paths import DB_PATH
+from . import features as F
+from . import models as M
+
+log = logging.getLogger("garmin_sync")
+
+FEATURE_VERSION = 1
+FIXED_HR = 145  # pace at this HR is tracked as an efficiency trend
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS run_features (
+  activity_id INTEGER PRIMARY KEY, date TEXT, version INTEGER,
+  dur_s REAL, gap_mps REAL, gap_cv REAL, ef REAL, avg_hr REAL, grade_abs REAL,
+  decoupling_pct REAL, hr_drift_pct REAL, dec_hr REAL, dec_gap REAL, dec_dur_s REAL
+);
+CREATE TABLE IF NOT EXISTS run_mean_max (
+  activity_id INTEGER, date TEXT, duration_s INTEGER, gap_mps REAL, speed_mps REAL, hr REAL, power_w REAL,
+  PRIMARY KEY (activity_id, duration_s)
+);
+CREATE TABLE IF NOT EXISTS run_segments (
+  activity_id INTEGER, date TEXT, t_end_s INTEGER, len_s INTEGER, gap_mps REAL, speed_mps REAL,
+  hr REAL, power_w REAL, grade REAL, elapsed_frac REAL,
+  PRIMARY KEY (activity_id, t_end_s)
+);
+CREATE TABLE IF NOT EXISTS estimates (
+  date TEXT, metric TEXT, value REAL, lo REAL, hi REAL, n INTEGER, method TEXT, detail TEXT,
+  PRIMARY KEY (date, metric)
+);
+CREATE TABLE IF NOT EXISTS zones_current (
+  zone TEXT PRIMARY KEY, speed_lo REAL, speed_hi REAL, pace_slow TEXT, pace_fast TEXT, hr_lo REAL, hr_hi REAL
+);
+"""
+
+
+def compute_features(con: sqlite3.Connection, force: bool = False) -> int:
+    runs = pd.read_sql(
+        f"SELECT activity_id, date FROM activities WHERE has_fit=1 AND type IN ({','.join('?' * len(F.RUN_TYPES))})",
+        con, params=F.RUN_TYPES)
+    done = set() if force else {r[0] for r in con.execute("SELECT activity_id FROM run_features WHERE version=?", (FEATURE_VERSION,))}
+    todo = runs[~runs["activity_id"].isin(done)]
+    for i, r in enumerate(todo.itertuples()):
+        s = pd.read_sql("SELECT * FROM samples WHERE activity_id=?", con, params=(r.activity_id,))
+        if len(s) < 300 or s["speed_mps"].notna().sum() < 300:
+            continue
+        s = F.prepare(s)
+        moving = s[s["gap_mps"] > 1.5]
+        dec = F.decoupling(s) or {}
+        con.execute("DELETE FROM run_mean_max WHERE activity_id=?", (r.activity_id,))
+        con.execute("DELETE FROM run_segments WHERE activity_id=?", (r.activity_id,))
+        con.execute("INSERT OR REPLACE INTO run_features VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+            r.activity_id, r.date, FEATURE_VERSION, float(len(moving)),
+            float(moving["gap_mps"].mean()), float(moving["gap_mps"].std() / moving["gap_mps"].mean()) if len(moving) else None,
+            float(moving["gap_mps"].mean() / moving["hr"].mean()) if moving["hr"].notna().any() else None,
+            float(moving["hr"].mean()) if moving["hr"].notna().any() else None,
+            float(moving["grade"].abs().mean()),
+            dec.get("decoupling_pct"), dec.get("hr_drift_pct"), dec.get("hr"), dec.get("gap_mps"), dec.get("dur_s"),
+        ))
+        con.executemany("INSERT INTO run_mean_max VALUES (?,?,?,?,?,?,?)",
+                        [(r.activity_id, r.date, m["duration_s"], m["gap_mps"], m["speed_mps"], m["hr"], m.get("power_w")) for m in F.mean_max(s)])
+        con.executemany("INSERT INTO run_segments VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        [(r.activity_id, r.date, g["t_end_s"], g["len_s"], g["gap_mps"], g["speed_mps"], g["hr"], g["power_w"], g["grade"], g["elapsed_frac"])
+                         for g in F.steady_segments(s)])
+        if (i + 1) % 25 == 0:
+            con.commit()
+            log.info("features: %d/%d runs", i + 1, len(todo))
+    con.commit()
+    return len(todo)
+
+
+def _put(rows: list, d: str, metric: str, value, lo=None, hi=None, n=None, method="", det=""):
+    if value is None or (isinstance(value, float) and np.isnan(value)):
+        return
+    rows.append((d, metric, float(value), None if lo is None else float(lo), None if hi is None else float(hi), n, method, det))
+
+
+def compute_estimates(con: sqlite3.Connection, step_days: int = 7) -> int:
+    mm = pd.read_sql("SELECT * FROM run_mean_max", con)
+    seg = pd.read_sql("SELECT * FROM run_segments", con)
+    rf = pd.read_sql("SELECT * FROM run_features", con)
+    meta = pd.read_sql("SELECT a.date, m.* FROM fit_meta m JOIN activities a USING(activity_id) ORDER BY a.date", con)
+    if mm.empty:
+        return 0
+    max_hr = observed_max_hr(con)
+    first = date.fromisoformat(mm["date"].min()) + timedelta(days=42)
+    today = date.today()
+    days = []
+    d = today
+    while d >= first:
+        days.append(d)
+        d -= timedelta(days=step_days)
+    rows: list = []
+    for d in sorted(days):
+        ds = d.isoformat()
+        cs = M.critical_speed(mm, d, max_hr)
+        hrfit = M.hr_speed(seg, d)
+        aet = M.aerobic_threshold(rf, d)
+        if cs:
+            _put(rows, ds, "cs_mps", cs["cs"], cs["cs_lo"], cs["cs_hi"], cs["n"], f"CS 2-param, maximal efforts 3-20 min, {cs['window_days']}d", M.detail(cs))
+            _put(rows, ds, "dprime_m", cs["dprime"], n=cs["n"], method="D' from same fit")
+        cp = M.critical_speed(mm, d, max_hr, col="power_w")
+        if cp:
+            _put(rows, ds, "cp_w", cp["cs"], cp["cs_lo"], cp["cs_hi"], cp["n"], "CP 2-param, 90d mean-max power 3-20 min")
+            _put(rows, ds, "wprime_j", cp["dprime"], n=cp["n"], method="W' from same fit")
+        if hrfit:
+            _put(rows, ds, "hr_speed_slope", hrfit["b"], n=hrfit["n"], method="bpm per m/s, steady segments 60d",
+                 det=M.detail({"a": hrfit["a"], "b": hrfit["b"], "r2": hrfit["r2"]}))
+            v, lo, hi = M.speed_at(hrfit, FIXED_HR)
+            if hrfit["x_range"][0] * 0.9 <= v <= hrfit["x_range"][1] * 1.1:
+                _put(rows, ds, f"speed_at_{FIXED_HR}", v, lo, hi, hrfit["n"], f"GAP speed at {FIXED_HR} bpm from HR-speed fit")
+            if cs:
+                v, lo, hi = M.hr_at(hrfit, cs["cs"])
+                _put(rows, ds, "lt2_hr_fit", v, lo, hi, hrfit["n"], "HR at CS extrapolated from HR-speed fit")
+        if cs:
+            direct = M.lt2_hr_direct(seg, cs["cs"], d)
+            if direct:
+                _put(rows, ds, "lt2_hr", direct["hr"], direct["lo"], direct["hi"], direct["n"], "median HR of steady segments at 95-103% CS, 120d")
+        if aet:
+            plausible = True
+            if hrfit and cs:
+                v, lo, hi = M.speed_at(hrfit, aet["hr"])
+                plausible = 0.75 * cs["cs"] <= v <= 0.90 * cs["cs"]
+            # The drift test only measures LT1 when it lands at 75-90% of CS; otherwise it reflects durability.
+            tag = "" if plausible else " [low confidence: implies LT1 > 90% of CS, likely durability not LT1]"
+            _put(rows, ds, "lt1_hr", aet["hr"], aet.get("lo"), aet.get("hi"), aet["n"], aet["method"] + tag,
+                 M.detail({"lower_bound": aet.get("lower_bound", False), "plausible": plausible}))
+            if hrfit:
+                v, lo, hi = M.speed_at(hrfit, aet["hr"])
+                _put(rows, ds, "lt1_mps", v, lo, hi, hrfit["n"], "GAP speed at LT1 HR" + tag)
+        w = rf[(rf["date"] > (d - timedelta(days=28)).isoformat()) & (rf["date"] <= ds) & (rf["gap_cv"] < 0.10) & (rf["dur_s"] > 1800)]
+        if len(w) >= 3:
+            _put(rows, ds, "ef_28d", w["ef"].median(), w["ef"].quantile(0.25), w["ef"].quantile(0.75), len(w), "median GAP/HR of steady runs >30 min, 28d")
+        g = meta[meta["date"] <= ds].dropna(subset=["garmin_lthr"])
+        if not g.empty:
+            last = g.iloc[-1]
+            _put(rows, ds, "garmin_lthr", last["garmin_lthr"], method="Garmin LTHR from latest FIT")
+            _put(rows, ds, "garmin_max_hr", last["garmin_max_hr"], method="Garmin max HR setting")
+            _put(rows, ds, "garmin_ftp_w", last["garmin_ftp_w"], method="Garmin running FTP from latest FIT")
+    con.execute("DELETE FROM estimates")
+    con.executemany("INSERT OR REPLACE INTO estimates VALUES (?,?,?,?,?,?,?,?)", rows)
+
+    # current zones
+    cs = M.critical_speed(mm, today, max_hr)
+    hrfit = M.hr_speed(seg, today)
+    aet = M.aerobic_threshold(rf, today)
+    con.execute("DELETE FROM zones_current")
+    if cs:
+        for z in M.zones(cs["cs"], hrfit, aet["hr"] if aet else None):
+            con.execute("INSERT INTO zones_current VALUES (?,?,?,?,?,?,?)", (
+                z["zone"], z["speed_lo"], z["speed_hi"], M.pace_str(z["speed_lo"]) if z["speed_lo"] else "",
+                M.pace_str(z["speed_hi"]) if z["speed_hi"] else "", z.get("hr_lo"), z.get("hr_hi")))
+    con.commit()
+    return len(rows)
+
+
+def observed_max_hr(con: sqlite3.Connection) -> float | None:
+    """Max HR from data: 99.5th percentile of per-run max HR over the last 2 years (spike-robust)."""
+    v = pd.read_sql("SELECT max_hr FROM activities WHERE max_hr IS NOT NULL AND type LIKE '%run%' AND date > date('now','-730 day')", con)["max_hr"]
+    return float(v.quantile(0.995)) if len(v) else None
+
+
+def run(force_features: bool = False) -> dict:
+    con = sqlite3.connect(DB_PATH)
+    con.executescript(SCHEMA)
+    n = compute_features(con, force=force_features)
+    e = compute_estimates(con)
+    con.close()
+    return {"features_computed": n, "estimates": e}

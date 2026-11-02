@@ -37,6 +37,9 @@ CREATE TABLE IF NOT EXISTS activities (
   hr_z1_s REAL, hr_z2_s REAL, hr_z3_s REAL, hr_z4_s REAL, hr_z5_s REAL,
   min_temp_c REAL, max_temp_c REAL,
   location TEXT, description TEXT, workout_id INTEGER, lap_count INTEGER,
+  avg_resp_rate REAL, steps REAL,
+  fastest_1k_s REAL, fastest_mile_s REAL, fastest_5k_s REAL, fastest_10k_s REAL, fastest_half_s REAL,
+  pw_z1_s REAL, pw_z2_s REAL, pw_z3_s REAL, pw_z4_s REAL, pw_z5_s REAL,
   has_fit INTEGER
 );
 CREATE TABLE IF NOT EXISTS laps (
@@ -53,6 +56,12 @@ CREATE TABLE IF NOT EXISTS samples (
   cadence_spm REAL, altitude_m REAL, power_w REAL, temperature_c REAL,
   vert_osc_mm REAL, gct_ms REAL, step_length_mm REAL, vert_ratio REAL,
   PRIMARY KEY (activity_id, t_s)
+);
+CREATE TABLE IF NOT EXISTS fit_meta (
+  activity_id INTEGER PRIMARY KEY,
+  garmin_lthr REAL, garmin_max_hr REAL, garmin_rest_hr REAL, garmin_ftp_w REAL,
+  hr_zone_bounds TEXT, power_zone_bounds TEXT, hr_calc_type TEXT,
+  rpe REAL, feel REAL, total_work_j REAL, avg_resp_rate REAL, weight_kg REAL
 );
 CREATE TABLE IF NOT EXISTS daily (
   date TEXT PRIMARY KEY,
@@ -170,9 +179,19 @@ def _activity_row(item: dict, full: dict | None) -> dict:
         "description": item.get("description") or (full or {}).get("description"),
         "workout_id": item.get("workoutId"),
         "lap_count": item.get("lapCount"),
+        "avg_resp_rate": _num(item.get("avgRespirationRate")),
+        "steps": _num(item.get("steps")),
+        "fastest_1k_s": _num(item.get("fastestSplit_1000")),
+        "fastest_mile_s": _num(item.get("fastestSplit_1609")),
+        "fastest_5k_s": _num(item.get("fastestSplit_5000")),
+        "fastest_10k_s": _num(item.get("fastestSplit_10000")),
+        "fastest_half_s": _num(item.get("fastestSplit_21098")),
     }
+    if row["vo2max"] is None:
+        row["vo2max"] = _num(s.get("vO2MaxValue") or (full or {}).get("vO2MaxValue"))
     for z in range(1, 6):
         row[f"hr_z{z}_s"] = _num(item.get(f"hrTimeInZone_{z}"))
+        row[f"pw_z{z}_s"] = _num(item.get(f"powerTimeInZone_{z}"))
     return row
 
 
@@ -183,7 +202,7 @@ def _fit_records(path: Path):
     """Yield (kind, fields) for FIT record and lap messages."""
     with fitdecode.FitReader(str(path), check_crc=fitdecode.CrcCheck.DISABLED) as fr:
         for frame in fr:
-            if frame.frame_type == fitdecode.FIT_FRAME_DATA and frame.name in ("record", "lap"):
+            if frame.frame_type == fitdecode.FIT_FRAME_DATA and frame.name in ("record", "lap", "session", "time_in_zone", "user_profile"):
                 f = {}
                 for fld in frame.fields:
                     if fld.value is not None:
@@ -193,11 +212,26 @@ def _fit_records(path: Path):
 
 def _build_fit(con: sqlite3.Connection, aid: int, path: Path) -> bool:
     samples, laps = [], []
+    meta: dict = {}
     t0 = None
     try:
         for kind, f in _fit_records(path):
             if kind == "lap":
                 laps.append(f)
+                continue
+            if kind == "session":
+                meta.update(rpe=_num(f.get("workout_rpe")), feel=_num(f.get("workout_feel")), total_work_j=_num(f.get("total_work")),
+                            avg_resp_rate=_num(f.get("enhanced_avg_respiration_rate")))
+                continue
+            if kind == "user_profile":
+                meta["weight_kg"] = _num(f.get("weight"))
+                continue
+            if kind == "time_in_zone":
+                if f.get("reference_mesg") == "session":
+                    meta.update(garmin_lthr=_num(f.get("threshold_heart_rate")), garmin_max_hr=_num(f.get("max_heart_rate")),
+                                garmin_rest_hr=_num(f.get("resting_heart_rate")), garmin_ftp_w=_num(f.get("functional_threshold_power")),
+                                hr_zone_bounds=json.dumps(f.get("hr_zone_high_boundary")), power_zone_bounds=json.dumps(f.get("power_zone_high_boundary")),
+                                hr_calc_type=str(f.get("hr_calc_type")) if f.get("hr_calc_type") is not None else None)
                 continue
             ts = f.get("timestamp")
             if ts is None:
@@ -226,6 +260,8 @@ def _build_fit(con: sqlite3.Connection, aid: int, path: Path) -> bool:
     except Exception as e:
         log.warning("FIT parse failed for %s: %s", aid, e)
         return False
+    if meta:
+        _upsert(con, "fit_meta", {"activity_id": aid, **meta})
     con.execute("DELETE FROM samples WHERE activity_id=?", (aid,))
     con.executemany("INSERT OR REPLACE INTO samples VALUES (" + ",".join("?" * 16) + ")", samples)
     if laps:
@@ -439,15 +475,22 @@ def build_metrics(con: sqlite3.Connection) -> int:
 
 # ---------------------------------------------------------------- entry
 
-def connect() -> sqlite3.Connection:
+def connect(fresh: bool = False) -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(DB_PATH)
+    if fresh:
+        # Summary tables are cheap to rebuild from data/raw and may gain columns;
+        # samples/laps (slow FIT parsing) are kept unless rebuild_samples is set.
+        con.executescript("DROP TABLE IF EXISTS activities; DROP TABLE IF EXISTS daily; DROP TABLE IF EXISTS metrics;")
     con.executescript(SCHEMA)
     return con
 
 
 def build(rebuild_samples: bool = False) -> dict:
-    con = connect()
+    con = connect(fresh=True)
+    if rebuild_samples:
+        con.executescript("DROP TABLE IF EXISTS samples; DROP TABLE IF EXISTS laps; DROP TABLE IF EXISTS fit_meta;")
+        con.executescript(SCHEMA)
     with con:
         out = {
             "activities": build_activities(con, rebuild_samples),
