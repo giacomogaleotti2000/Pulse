@@ -11,7 +11,7 @@ This repo syncs his Garmin data locally (see README.md).
 - `garmin-sync status` is safe (prints only expiry). `garmin-sync sync` is safe to run.
 
 ## Training analysis: where to look
-1. `analysis/summary.md`: snapshot (countdown, last 12 weeks, last 14 runs, latest physiology).
+1. `analysis/summary.md`: snapshot (last 12 weeks, last 14 runs, latest physiology).
 2. `analysis/weekly.csv`, `runs.csv`, `daily.csv`, `metrics.csv`, `laps_recent.csv` (see `analysis/README.md`).
 3. Our own model estimates (CS, LT1/LT2, zones, efficiency, decoupling): `analysis/estimates.csv`, `zones.csv`,
    `run_features.csv`; maths in `src/garmin_sync/engine/models.py`. Recompute offline: `uv run garmin-sync models`.
