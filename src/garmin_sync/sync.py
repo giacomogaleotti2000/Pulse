@@ -23,7 +23,7 @@ from .personal import NotSupported
 
 log = logging.getLogger("garmin_sync")
 
-THROTTLE_S = 0.35
+THROTTLE_S = 0.6
 REFRESH_RECENT_DAYS = 3
 
 
@@ -99,7 +99,17 @@ def sync_profile(g: Garmin) -> None:
 
 # ---------------------------------------------------------------- daily
 
+def _unofficial(g):
+    """Some payloads are far richer from the unofficial API (sleep: hypnogram, sleep HR,
+    5-min HRV, SpO2, respiration, stress, body battery). Use it explicitly when logged in."""
+    u = getattr(g, "unofficial", g)
+    if u is None:
+        raise NotSupported("unofficial login not available")
+    return u
+
+
 DAILY_CALLS: dict[str, Callable[[Garmin, str], Any]] = {
+    "sleep_detail": lambda g, d: _unofficial(g).get_sleep_data(d),
     "summary": lambda g, d: g.get_user_summary(d),
     "sleep": lambda g, d: g.get_sleep_data(d),
     "hrv": lambda g, d: g.get_hrv_data(d),

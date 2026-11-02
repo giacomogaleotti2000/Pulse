@@ -94,6 +94,17 @@ const IT: Record<string, string> = {
   "Sleep score": "Punteggio sonno", "Body battery peak": "Picco Body Battery", Readiness: "Prontezza", Stress: "Stress",
   "Last 90 days": "Ultimi 90 giorni", "Previous 9 months": "9 mesi precedenti", "CS model: v = CS + D′/t": "Modello CS: v = CS + D′/t",
   Elevation: "Altimetria",
+  // body / day view
+  "Your night and your day, judged against your own 30-day baseline": "La tua notte e la tua giornata, confrontate con la tua media degli ultimi 30 giorni",
+  Night: "Notte", Day: "Giornata", Trends: "Tendenze", "vs 30-day avg": "vs media 30 g", "in bed": "a letto", status: "stato",
+  average: "media", resting: "a riposo", lowest: "minima", morning: "mattino", charged: "ricaricata", drained: "consumata", active: "attive",
+  Sleep: "Sonno", "Lowest sleep HR": "FC minima nel sonno", "Body battery recharged": "Body Battery ricaricata", "Breathing · SpO2": "Respiro · SpO2",
+  "Body battery": "Body Battery", Steps: "Passi", "Night timeline": "La notte minuto per minuto", "Sleep architecture vs optimal range": "Fasi del sonno vs intervallo ottimale",
+  "Sleep score factors": "Fattori del punteggio", "Garmin feedback": "Feedback Garmin", "24-hour timeline": "Le 24 ore",
+  "No minute-level sleep data for this night.": "Nessun dato minuto per minuto per questa notte.", "No intraday data for this day.": "Nessun dato giornaliero dettagliato per questo giorno.",
+  "Sleeping heart rate": "Frequenza cardiaca nel sonno", Breath: "Respiro",
+  Duration: "Durata", Awakenings: "Risvegli", Restlessness: "Irrequietezza", "Deep sleep": "Sonno profondo", "REM sleep": "Sonno REM", "Light sleep": "Sonno leggero",
+  Excellent: "Eccellente", Good: "Buono", Fair: "Discreto", Poor: "Scarso", Balanced: "Bilanciato", Unbalanced: "Sbilanciato", Low: "Basso",
   // drawer
   "Your current value": "Il tuo valore attuale", "What it represents": "Cosa rappresenta", "How Pulse computes it": "Come lo calcola Pulse",
   Formula: "Formula", Confidence: "Affidabilità", "Versus Garmin": "Rispetto a Garmin", References: "Bibliografia",

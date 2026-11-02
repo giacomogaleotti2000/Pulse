@@ -131,6 +131,7 @@ class Hybrid:
         if not personal and not unofficial:
             raise SystemExit("No Garmin credentials. Run `uv run garmin-sync set-key` (recommended) and/or `uv run garmin-sync login`.")
         self.personal, self.unofficial = personal, unofficial
+        self.personal_limited = False
 
     def __getattr__(self, name: str):
         backends = [getattr(b, name) for b in (self.personal, self.unofficial) if b is not None and hasattr(b, name)]
@@ -143,9 +144,15 @@ class Hybrid:
             from garminconnect import GarminConnectTooManyRequestsError
 
             for i, fn in enumerate(backends):
+                if i == 0 and self.personal is not None and self.personal_limited and len(backends) > 1:
+                    continue
                 try:
                     return fn(*a, **k)
                 except GarminConnectTooManyRequestsError:
+                    # Personal API rate-limited: keep going on the unofficial backend for this run.
+                    if i == 0 and self.personal is not None and len(backends) > 1:
+                        self.personal_limited = True
+                        continue
                     raise
                 except Exception:
                     if i == len(backends) - 1:

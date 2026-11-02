@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS daily (
   respiration_waking_avg REAL, spo2_avg REAL,
   sleep_s REAL, sleep_deep_s REAL, sleep_light_s REAL, sleep_rem_s REAL, sleep_awake_s REAL,
   sleep_score REAL, sleep_start TEXT, sleep_end TEXT, sleep_stress REAL,
+  sleep_avg_hr REAL, sleep_min_hr REAL, sleep_resp_avg REAL, sleep_spo2_avg REAL, bb_overnight_gain REAL, restless_moments REAL,
   hrv_last_night REAL, hrv_weekly_avg REAL, hrv_5min_high REAL, hrv_status TEXT,
   hrv_baseline_low REAL, hrv_baseline_high REAL,
   readiness_score REAL, readiness_level TEXT, recovery_time_h REAL,
@@ -348,9 +349,13 @@ def build_activities(con: sqlite3.Connection, rebuild_samples: bool = False) -> 
 
 def _daily_row(day: str, d: Path) -> dict:
     s = _load(d / "summary.json") or {}
+    detail = _load(d / "sleep_detail.json") or {}
     sl = _load(d / "sleep.json") or {}
-    sd = sl.get("dailySleepDTO") or (sl if "sleepTimeSeconds" in sl else {})  # unofficial wraps, Personal API does not
+    # sleep_detail (unofficial) is the richest; Personal API sleep.json is unwrapped
+    sd = detail.get("dailySleepDTO") or sl.get("dailySleepDTO") or (sl if "sleepTimeSeconds" in sl else {})
     hrv = (_load(d / "hrv.json") or {}).get("hrvSummary") or {}
+    if not hrv.get("lastNightAvg") and detail.get("avgOvernightHrv"):
+        hrv = {**hrv, "lastNightAvg": detail.get("avgOvernightHrv"), "status": hrv.get("status") or detail.get("hrvStatus")}
     tr = _first(_load(d / "training_readiness.json")) or {}
     ts = _load(d / "training_status.json") or {}
     mm = _first(_load(d / "max_metrics.json")) or {}
@@ -389,6 +394,12 @@ def _daily_row(day: str, d: Path) -> dict:
         "sleep_start": sd.get("sleepStartTimestampLocal"),
         "sleep_end": sd.get("sleepEndTimestampLocal"),
         "sleep_stress": _num(sd.get("avgSleepStress")),
+        "sleep_avg_hr": _num(sd.get("avgHeartRate")),
+        "sleep_min_hr": min((x["value"] for x in detail.get("sleepHeartRate") or [] if x.get("value")), default=None),
+        "sleep_resp_avg": _num(sd.get("averageRespirationValue")),
+        "sleep_spo2_avg": _num(sd.get("averageSpO2Value")),
+        "bb_overnight_gain": _num(detail.get("bodyBatteryChange")),
+        "restless_moments": _num(detail.get("restlessMomentsCount")),
         "hrv_last_night": _num(hrv.get("lastNightAvg")),
         "hrv_weekly_avg": _num(hrv.get("weeklyAvg")),
         "hrv_5min_high": _num(hrv.get("lastNight5MinHigh")),

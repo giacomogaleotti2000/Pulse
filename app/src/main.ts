@@ -442,39 +442,188 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
     }
   },
 
-  async body(el) {
+  async body(el, _est, dateArg?: string) {
+    const days = await call<string[]>("days_with_detail");
     const dly = await call<Row[]>("daily", { days: 180 });
-    el.innerHTML = `${header("Body", "Recovery signals judged against your own baseline · Phase 3 adds Pulse readiness and warning flags")}
-      ${dly.length ? `<div class="grid g-2">
+    const all = Array.from(new Set([...dly.map((d) => d.date), ...days])).sort();
+    const date = dateArg ?? days[days.length - 1] ?? all[all.length - 1];
+    if (!date) {
+      el.innerHTML = `${header("Body", "")}<div class="empty">Daily wellness data is still syncing.</div>`;
+      return;
+    }
+    const d = await call<Row>("day", { date });
+    const sum: Row = d.summary[0] ?? {};
+    const base: Row = d.baseline[0] ?? {};
+    const sl = d.sleep, dto: Row = sl.dto ?? {};
+    const idx = all.indexOf(date);
+    const loc = getLang() === "it" ? "it-IT" : "en-GB";
+    const nice = new Date(date + "T12:00:00").toLocaleDateString(loc, { weekday: "long", day: "numeric", month: "long" });
+    const delta = (v: any, b: any, unit = "", dec = 0, invert = false) => {
+      if (v == null || b == null) return "";
+      const x = v - b, good = invert ? x < 0 : x > 0;
+      return `<span class="flag ${Math.abs(x) < 0.5 * Math.pow(10, -dec) ? "" : good ? "good" : "warn"}">${x > 0 ? "+" : ""}${x.toFixed(dec)}${unit} ${t("vs 30-day avg")}</span>`;
+    };
+    const cap = (k: string) => k.charAt(0) + k.slice(1).toLowerCase();
+    const qual = (k?: string) => (k ? `<span class="flag ${k === "EXCELLENT" || k === "GOOD" ? "good" : k === "FAIR" ? "warn" : "bad"}">${t(cap(k))}</span>` : "");
+    const FACTORS: Record<string, string> = { totalDuration: "Duration", stress: "Stress", awakeCount: "Awakenings", restlessness: "Restlessness", deepPercentage: "Deep sleep", remPercentage: "REM sleep", lightPercentage: "Light sleep" };
+    const scores: Row = dto.sleepScores ?? {};
+    const hasNight = (sl.levels as any[]).length > 0;
+    const hasDay = Array.isArray(d.day.hr) && d.day.hr.length > 0;
+
+    el.innerHTML = `${header("Body", "Your night and your day, judged against your own 30-day baseline")}
+      <div class="daynav">
+        <button class="btn ghost" id="prev" ${idx <= 0 ? "disabled" : ""}>‹</button>
+        <div class="dayname">${nice}</div>
+        <button class="btn ghost" id="next" ${idx >= all.length - 1 ? "disabled" : ""}>›</button>
+        <input type="date" id="pick" value="${date}" min="${all[0]}" max="${all[all.length - 1]}">
+      </div>
+
+      <div class="section-title">${t("Night")}</div>
+      <div class="grid g-3">
+        ${kpi("Sleep score", num(sum.sleep_score ?? scores.overall?.value), "", "", undefined, true, scores.overall?.qualifierKey ? t(cap(scores.overall.qualifierKey)) : undefined)}
+        ${kpi("Sleep", hms(sum.sleep_s).replace(/:\d\d$/, ""), "h", `${t("in bed")} ${dto.sleepStartTimestampLocal ? new Date(dto.sleepStartTimestampLocal - 0).toISOString().slice(11, 16) : "–"} → ${dto.sleepEndTimestampLocal ? new Date(dto.sleepEndTimestampLocal - 0).toISOString().slice(11, 16) : "–"}`, undefined, false, base.sleep_s && sum.sleep_s ? `${sum.sleep_s - base.sleep_s > 0 ? "+" : ""}${Math.round((sum.sleep_s - base.sleep_s) / 60)} min ${t("vs 30-day avg")}` : undefined)}
+        ${kpi("Overnight HRV", num(sl.avg_hrv ?? sum.hrv_last_night), "ms", `${t("status")}: ${t(cap(String(sl.hrv_status ?? sum.hrv_status ?? "–")))}`, "hrv_night", false, base.hrv && (sl.avg_hrv ?? sum.hrv_last_night) ? `${(sl.avg_hrv ?? sum.hrv_last_night) - base.hrv > 0 ? "+" : ""}${((sl.avg_hrv ?? sum.hrv_last_night) - base.hrv).toFixed(0)} ms ${t("vs 30-day avg")}` : undefined)}
+        ${kpi("Lowest sleep HR", num(sum.sleep_min_hr), "bpm", `${t("average")} ${num(sum.sleep_avg_hr)} · ${t("resting")} ${num(sl.resting_hr ?? sum.resting_hr)}`, "rhr", false, base.min_hr && sum.sleep_min_hr ? `${sum.sleep_min_hr - base.min_hr > 0 ? "+" : ""}${(sum.sleep_min_hr - base.min_hr).toFixed(1)} bpm ${t("vs 30-day avg")}` : undefined)}
+        ${kpi("Body battery recharged", sl.bb_change != null ? "+" + sl.bb_change : num(sum.bb_overnight_gain), "", `${t("morning")} ${num(sum.bb_high)}`, undefined, false, base.bb_gain && sl.bb_change != null ? `${sl.bb_change - base.bb_gain > 0 ? "+" : ""}${(sl.bb_change - base.bb_gain).toFixed(0)} ${t("vs 30-day avg")}` : undefined)}
+        ${kpi("Breathing · SpO2", num(sum.sleep_resp_avg ?? dto.averageRespirationValue), "brpm", `SpO2 ${num(dto.averageSpO2Value)}% · min ${num(dto.lowestSpO2Value)}%`)}
+      </div>
+      <div class="grid g-21" style="margin-top:16px">
+        <div class="card"><h3>${t("Night timeline")}</h3>${hasNight ? `<div class="chart" id="c-night" style="height:560px"></div>` : `<div class="empty">${t("No minute-level sleep data for this night.")}</div>`}</div>
+        <div class="card"><h3>${t("Sleep architecture vs optimal range")}</h3><div class="chart" id="c-arch" style="height:260px"></div>
+          <h3 style="margin-top:12px">${t("Sleep score factors")}</h3><div class="factors">${["totalDuration", "stress", "awakeCount", "restlessness", "deepPercentage", "remPercentage", "lightPercentage"].filter((k) => scores[k]).map((k) => `<div class="factor"><span>${t(FACTORS[k])}</span>${qual(scores[k].qualifierKey)}</div>`).join("")}</div>
+          <p class="note">${dto.sleepScoreFeedback ? t("Garmin feedback") + ": " + String(dto.sleepScoreFeedback).toLowerCase().replace(/_/g, " ") : ""}</p></div>
+      </div>
+
+      <div class="section-title">${t("Day")}</div>
+      <div class="grid g-4">
+        ${kpi("Resting HR", num(sum.resting_hr), "bpm", "", "rhr", false, base.rhr && sum.resting_hr ? `${sum.resting_hr - base.rhr > 0 ? "+" : ""}${(sum.resting_hr - base.rhr).toFixed(1)} bpm ${t("vs 30-day avg")}` : undefined)}
+        ${kpi("Stress (daily average)", num(sum.stress_avg), "", `max ${num(sum.stress_max)}`)}
+        ${kpi("Body battery", `${num(sum.bb_high)} → ${num(sum.bb_low)}`, "", `${t("charged")} +${num(sum.bb_charged)} · ${t("drained")} −${num(sum.bb_drained)}`)}
+        ${kpi("Steps", sum.steps ? Number(sum.steps).toLocaleString(loc) : "–", "", `${num(sum.active_kcal)} kcal ${t("active")}`)}
+      </div>
+      <div class="card" style="margin-top:16px"><h3>${t("24-hour timeline")}</h3>${hasDay ? `<div class="chart" id="c-day" style="height:420px"></div>` : `<div class="empty">${t("No intraday data for this day.")}</div>`}</div>
+
+      <div class="section-title">${t("Trends")}</div>
+      <div class="grid g-2">
         <div class="card"><h3>Overnight HRV ${info("hrv_night")}</h3><div class="chart" id="c-hrv"></div></div>
-        <div class="card"><h3>Resting heart rate ${info("rhr")}</h3><div class="chart" id="c-rhr"></div></div>
+        <div class="card"><h3>${t("Sleeping heart rate")}</h3><div class="chart" id="c-shr"></div></div>
         <div class="card"><h3>Sleep stages</h3><div class="chart" id="c-sleep"></div></div>
         <div class="card"><h3>Sleep score · body battery peak</h3><div class="chart" id="c-score"></div></div>
-        <div class="card"><h3>Stress (daily average)</h3><div class="chart" id="c-stress"></div></div>
-        <div class="card"><h3>Training readiness (Garmin)</h3><div class="chart" id="c-ready"></div></div>
-      </div>` : `<div class="empty">Daily wellness data is still syncing.</div>`}`;
-    if (!dly.length) return;
-    const dd = dly.map((d) => d.date);
+      </div>`;
+
+    $("#prev")?.addEventListener("click", () => go("body", all[idx - 1]));
+    $("#next")?.addEventListener("click", () => go("body", all[idx + 1]));
+    ($("#pick") as HTMLInputElement)?.addEventListener("change", (e) => go("body", (e.target as HTMLInputElement).value));
+
+    const STAGE = [
+      { name: t("Deep"), y: 0, color: "#4b6fa8" }, { name: t("Light"), y: 1, color: C.cyan },
+      { name: t("REM"), y: 2, color: C.violet }, { name: t("Awake"), y: 3, color: C.amber },
+    ];
+    const hhmm = (v: number) => new Date(v).toLocaleTimeString(loc, { hour: "2-digit", minute: "2-digit" });
+
+    if (hasNight) {
+      const lv = sl.levels as [number, number, number][];
+      const x0 = lv[0][0], x1 = lv[lv.length - 1][1];
+      const n = 5, top = 8, gap = 14, H = 560 - top - 30;
+      const hts = [0.3, 0.19, 0.19, 0.16, 0.16].map((f) => f * (H - gap * (n - 1)));
+      const grids = hts.map((h, i) => ({ left: 64, right: 16, top: top + hts.slice(0, i).reduce((a, b) => a + b, 0) + gap * i, height: h }));
+      const xa = (i: number) => ({ type: "time", gridIndex: i, min: x0, max: x1, axisLabel: { show: i === n - 1, formatter: hhmm }, splitLine: { show: true, lineStyle: { color: C.grid } } });
+      const ya = (i: number, name: string, extra: any = {}) => ({ type: "value", gridIndex: i, name, nameLocation: "middle", nameGap: 44, nameTextStyle: { color: C.text3, fontSize: 11 }, scale: true, splitNumber: 2, ...extra });
+      chart($("#c-night"), {
+        tooltip: { trigger: "axis", axisPointer: { type: "line" } },
+        axisPointer: { link: [{ xAxisIndex: "all" }] },
+        grid: grids, xAxis: [0, 1, 2, 3, 4].map(xa),
+        yAxis: [
+          { type: "category", gridIndex: 0, data: STAGE.map((x) => x.name), axisLine: { show: false }, axisLabel: { color: C.text2 }, splitLine: { show: false } },
+          ya(1, t("HR")), ya(2, "HRV"), ya(3, t("Breath")), ya(4, "SpO2", { max: 100 }),
+        ],
+        series: [
+          { type: "custom", xAxisIndex: 0, yAxisIndex: 0, data: lv.map(([a, b, l]) => [a, b, Math.round(l)]), tooltip: { show: false },
+            renderItem: (_p: any, api: any) => {
+              const s0 = api.coord([api.value(0), api.value(2)]), s1 = api.coord([api.value(1), api.value(2)]);
+              const st = STAGE[api.value(2)] ?? STAGE[1];
+              const h = api.size([0, 1])[1] * 0.7;
+              return { type: "rect", shape: { x: s0[0], y: s0[1] - h / 2, width: Math.max(1, s1[0] - s0[0]), height: h, r: 3 },
+                style: { fill: st.color, shadowBlur: 10, shadowColor: st.color + "88" } };
+            } },
+          { type: "scatter", xAxisIndex: 0, yAxisIndex: 0, data: (sl.restless as any[]).map(([ts]) => [ts, 3]), symbol: "rect", symbolSize: [2, 6], symbolOffset: [0, -18], itemStyle: { color: C.text3 }, tooltip: { show: false } },
+          glowLine(t("HR"), sl.hr, C.coral, true, { xAxisIndex: 1, yAxisIndex: 1, smooth: 0.3 }),
+          { name: "HRV", type: "bar", xAxisIndex: 2, yAxisIndex: 2, data: sl.hrv, barWidth: 4, itemStyle: { color: C.green, borderRadius: [2, 2, 0, 0] } },
+          glowLine(t("Breath"), sl.resp, C.cyan, false, { xAxisIndex: 3, yAxisIndex: 3, smooth: 0.4 }),
+          glowLine("SpO2", sl.spo2, C.violet, false, { xAxisIndex: 4, yAxisIndex: 4, smooth: 0.4 }),
+        ],
+      });
+    }
+
+    const pctOpt = ["deepPercentage", "lightPercentage", "remPercentage"].map((k, i) => ({ k, s: scores[k], color: [STAGE[0].color, STAGE[1].color, STAGE[2].color][i], name: [STAGE[0].name, STAGE[1].name, STAGE[2].name][i] }));
+    chart($("#c-arch"), {
+      grid: { left: 70, right: 24, top: 10, bottom: 30 },
+      xAxis: { type: "value", min: 0, max: 70, axisLabel: { formatter: "{value}%" } },
+      yAxis: { type: "category", data: pctOpt.map((p) => p.name), inverse: true },
+      tooltip: { trigger: "item" },
+      series: [
+        { type: "custom", data: pctOpt.map((p, i) => [i, p.s?.optimalStart ?? null, p.s?.optimalEnd ?? null]), tooltip: { show: false }, z: 1,
+          renderItem: (_p: any, api: any) => {
+            if (api.value(1) == null) return;
+            const a = api.coord([api.value(1), api.value(0)]), b = api.coord([api.value(2), api.value(0)]);
+            const h = api.size([0, 1])[1] * 0.62;
+            return { type: "rect", shape: { x: a[0], y: a[1] - h / 2, width: b[0] - a[0], height: h, r: 6 }, style: { fill: "rgba(74,222,128,0.12)", stroke: "rgba(74,222,128,0.4)", lineDash: [3, 3] } };
+          } },
+        { type: "bar", data: pctOpt.map((p) => ({ value: p.s?.value ?? null, itemStyle: { color: p.color, borderRadius: 6, shadowBlur: 10, shadowColor: p.color + "88" } })), barWidth: "34%", z: 2,
+          label: { show: true, position: "right", color: C.text, formatter: "{c}%" } },
+      ],
+    });
+
+    if (hasDay) {
+      const hr = (d.day.hr as any[]).filter((p) => p[1] != null);
+      const stress = (d.day.stress as any[]).filter((p) => p[1] != null && p[1] >= 0);
+      const bb = (d.day.bb as any[]).filter((p) => p[1] != null);
+      const x0 = new Date(date + "T00:00:00").getTime(), x1 = x0 + 86400000;
+      const acts = (d.activities as Row[]).filter((a) => a.start_gmt).map((a) => {
+        const s0 = new Date(String(a.start_gmt).replace(" ", "T") + "Z").getTime();
+        return [{ xAxis: s0, name: a.name, itemStyle: { color: "rgba(56,232,255,0.10)" } }, { xAxis: s0 + (a.duration_s ?? 0) * 1000 }];
+      });
+      const n = 3, top = 8, gap = 14, H = 420 - top - 30;
+      const hts = [0.45, 0.27, 0.28].map((f) => f * (H - gap * (n - 1)));
+      const grids = hts.map((h, i) => ({ left: 64, right: 16, top: top + hts.slice(0, i).reduce((a, b) => a + b, 0) + gap * i, height: h }));
+      const stressColor = (v: number) => (v <= 25 ? "#4b6fa8" : v <= 50 ? C.amber : v <= 75 ? C.coral : C.red);
+      chart($("#c-day"), {
+        tooltip: { trigger: "axis" },
+        axisPointer: { link: [{ xAxisIndex: "all" }] },
+        grid: grids,
+        xAxis: [0, 1, 2].map((i) => ({ type: "time", gridIndex: i, min: x0, max: x1, axisLabel: { show: i === n - 1, formatter: hhmm }, splitLine: { show: true, lineStyle: { color: C.grid } } })),
+        yAxis: [[t("HR"), {}], [t("Stress"), { min: 0, max: 100 }], ["Body battery", { min: 0, max: 100 }]].map(([name, ex], i) => ({
+          type: "value", gridIndex: i, name, nameLocation: "middle", nameGap: 44, nameTextStyle: { color: C.text3, fontSize: 11 }, scale: true, splitNumber: 2, ...(ex as any) })),
+        series: [
+          glowLine(t("HR"), hr, C.coral, true, { xAxisIndex: 0, yAxisIndex: 0, smooth: 0.2, markArea: acts.length ? { silent: true, label: { color: C.cyan, fontSize: 11 }, data: acts } : undefined }),
+          { name: t("Stress"), type: "bar", xAxisIndex: 1, yAxisIndex: 1, barWidth: 2, data: stress.map(([x, v]) => ({ value: [x, v], itemStyle: { color: stressColor(v) } })) },
+          glowLine("Body battery", bb, C.green, true, { xAxisIndex: 2, yAxisIndex: 2, smooth: 0.3 }),
+        ],
+      });
+    }
+
+    // trends
+    const dd = dly.map((x) => x.date);
     const xs = { type: "category", data: dd, axisLabel: { formatter: (v: string) => v.slice(5) } };
+    const mark = { symbol: "none", lineStyle: { color: "rgba(56,232,255,0.45)", type: "dashed" }, label: { show: false }, data: [{ xAxis: date }] };
     chart($("#c-hrv"), {
       tooltip: { trigger: "axis" }, legend: { top: 0, right: 0, data: [t("Last night"), t("7-day")] }, grid: { top: 36 }, xAxis: xs, yAxis: { type: "value", scale: true },
       series: [
-        { type: "line", data: dly.map((d) => d.hrv_baseline_low), stack: "b", symbol: "none", lineStyle: { opacity: 0 }, tooltip: { show: false } },
-        { type: "line", data: dly.map((d) => (d.hrv_baseline_high != null && d.hrv_baseline_low != null ? d.hrv_baseline_high - d.hrv_baseline_low : null)), stack: "b", symbol: "none", lineStyle: { opacity: 0 }, areaStyle: { color: "rgba(74,222,128,0.10)" }, tooltip: { show: false } },
-        { name: t("Last night"), type: "scatter", symbolSize: 5, data: dly.map((d) => d.hrv_last_night), itemStyle: { color: C.cyan } },
-        glowLine(t("7-day"), dly.map((d) => d.hrv_weekly_avg), C.violet),
+        { type: "line", data: dly.map((x) => x.hrv_baseline_low), stack: "b", symbol: "none", lineStyle: { opacity: 0 }, tooltip: { show: false } },
+        { type: "line", data: dly.map((x) => (x.hrv_baseline_high != null && x.hrv_baseline_low != null ? x.hrv_baseline_high - x.hrv_baseline_low : null)), stack: "b", symbol: "none", lineStyle: { opacity: 0 }, areaStyle: { color: "rgba(74,222,128,0.10)" }, tooltip: { show: false } },
+        { name: t("Last night"), type: "scatter", symbolSize: 5, data: dly.map((x) => x.hrv_last_night), itemStyle: { color: C.cyan }, markLine: mark },
+        glowLine(t("7-day"), dly.map((x) => x.hrv_weekly_avg), C.violet),
       ],
     });
-    chart($("#c-rhr"), { tooltip: { trigger: "axis" }, xAxis: xs, yAxis: { type: "value", scale: true }, series: [glowLine("RHR", dly.map((d) => d.resting_hr), C.coral, true)] });
+    chart($("#c-shr"), { tooltip: { trigger: "axis" }, legend: { top: 0, right: 0 }, grid: { top: 36 }, xAxis: xs, yAxis: { type: "value", scale: true },
+      series: [glowLine(t("lowest"), dly.map((x) => x.sleep_min_hr), C.coral, false, { markLine: mark }), glowLine(t("average"), dly.map((x) => x.sleep_avg_hr), C.amber), glowLine(t("resting"), dly.map((x) => x.resting_hr), C.violet)] });
     chart($("#c-sleep"), {
       tooltip: { trigger: "axis", valueFormatter: (v: number) => `${v?.toFixed(1)} h` }, legend: { top: 0, right: 0 }, grid: { top: 36 }, xAxis: xs, yAxis: { type: "value" },
-      series: [["Deep", "sleep_deep_s", "#4b6fa8"], ["Light", "sleep_light_s", C.cyan], ["REM", "sleep_rem_s", C.violet], ["Awake", "sleep_awake_s", C.amber]].map(([n, k, c]) => ({
-        name: t(n), type: "bar", stack: "s", barMaxWidth: 8, data: dly.map((d) => (d[k] != null ? d[k] / 3600 : null)), itemStyle: { color: c } })),
+      series: [["Deep", "sleep_deep_s", "#4b6fa8"], ["Light", "sleep_light_s", C.cyan], ["REM", "sleep_rem_s", C.violet], ["Awake", "sleep_awake_s", C.amber]].map(([nm, k, c]) => ({
+        name: t(nm), type: "bar", stack: "s", barMaxWidth: 8, data: dly.map((x) => (x[k] != null ? x[k] / 3600 : null)), itemStyle: { color: c } })),
     });
     chart($("#c-score"), { tooltip: { trigger: "axis" }, legend: { top: 0, right: 0 }, grid: { top: 36 }, xAxis: xs, yAxis: { type: "value", min: 0, max: 100 },
-      series: [glowLine(t("Sleep score"), dly.map((d) => d.sleep_score), C.cyan), glowLine(t("Body battery peak"), dly.map((d) => d.bb_high), C.green)] });
-    chart($("#c-stress"), { tooltip: { trigger: "axis" }, xAxis: xs, yAxis: { type: "value", scale: true }, series: [glowLine(t("Stress"), dly.map((d) => d.stress_avg), C.amber, true)] });
-    chart($("#c-ready"), { tooltip: { trigger: "axis" }, xAxis: xs, yAxis: { type: "value", min: 0, max: 100 }, series: [glowLine(t("Readiness"), dly.map((d) => d.readiness_score), C.violet, true)] });
+      series: [glowLine(t("Sleep score"), dly.map((x) => x.sleep_score), C.cyan, false, { markLine: mark }), glowLine(t("Body battery peak"), dly.map((x) => x.bb_high), C.green)] });
   },
 
   async lab(el, est) {

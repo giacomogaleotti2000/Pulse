@@ -154,6 +154,104 @@ fn daily(days: i64) -> Result<Value, String> {
     rows("SELECT * FROM daily WHERE date > date('now', ?1) ORDER BY date", &[&since])
 }
 
+fn raw_day(date: &str, name: &str) -> Value {
+    let path = project_root().join("data/raw/daily").join(date).join(format!("{name}.json"));
+    std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null)
+}
+
+/// [{value, startGMT(ms)}] -> [[ms, value]]
+fn pairs(v: &Value, t: &str, val: &str) -> Value {
+    Value::Array(
+        v.as_array().map(|a| a.iter().filter_map(|x| {
+            let ts = x.get(t)?;
+            let ms = ts.as_i64().or_else(|| ts.as_str().and_then(gmt_ms))?;
+            Some(json!([ms, x.get(val)?.clone()]))
+        }).collect()).unwrap_or_default(),
+    )
+}
+
+/// "2026-11-01T02:01:32.0" (GMT) -> epoch ms
+fn gmt_ms(s: &str) -> Option<i64> {
+    let (d, t) = s.split_once('T')?;
+    let mut dp = d.split('-').map(|x| x.parse::<i64>().ok());
+    let (y, m, dd) = (dp.next()??, dp.next()??, dp.next()??);
+    let t = t.split('.').next()?;
+    let mut tp = t.split(':').map(|x| x.parse::<i64>().ok());
+    let (h, mi, se) = (tp.next()??, tp.next()??, tp.next()??);
+    // days from civil (Howard Hinnant)
+    let (y2, m2) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let doy = (153 * m2 + 2) / 5 + dd - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    Some(((days * 24 + h) * 60 + mi) * 60_000 + se * 1000)
+}
+
+/// Everything for the "day" view: the night that ended on `date` and the 24 h of `date`.
+#[tauri::command]
+fn day(date: String) -> Result<Value, String> {
+    if date.len() != 10 || !date.chars().all(|c| c.is_ascii_digit() || c == '-') {
+        return Err("bad date".into());
+    }
+    let sl = raw_day(&date, "sleep_detail");
+    let hr = raw_day(&date, "heart_rates");
+    let st = raw_day(&date, "stress");
+    let resp = raw_day(&date, "respiration");
+    let dto = sl.get("dailySleepDTO").cloned().unwrap_or(Value::Null);
+    let levels: Vec<Value> = sl.get("sleepLevels").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| {
+        Some(json!([gmt_ms(x.get("startGMT")?.as_str()?)?, gmt_ms(x.get("endGMT")?.as_str()?)?, x.get("activityLevel")?.as_f64()?]))
+    }).collect()).unwrap_or_default();
+    let spo2: Vec<Value> = sl.get("wellnessEpochSPO2DataDTOList").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| {
+        Some(json!([gmt_ms(x.get("epochTimestamp")?.as_str()?)?, x.get("spo2Reading")?.clone()]))
+    }).collect()).unwrap_or_default();
+    let bb: Vec<Value> = st.get("bodyBatteryValuesArray").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| {
+        Some(json!([x.get(0)?.clone(), x.get(2)?.clone()]))
+    }).collect()).unwrap_or_default();
+    Ok(json!({
+        "date": date,
+        "summary": rows("SELECT * FROM daily WHERE date = ?1", &[&date])?,
+        "sleep": {
+            "dto": dto,
+            "levels": levels,
+            "hr": pairs(sl.get("sleepHeartRate").unwrap_or(&Value::Null), "startGMT", "value"),
+            "hrv": pairs(sl.get("hrvData").unwrap_or(&Value::Null), "startGMT", "value"),
+            "stress": pairs(sl.get("sleepStress").unwrap_or(&Value::Null), "startGMT", "value"),
+            "bb": pairs(sl.get("sleepBodyBattery").unwrap_or(&Value::Null), "startGMT", "value"),
+            "resp": pairs(sl.get("wellnessEpochRespirationDataDTOList").unwrap_or(&Value::Null), "startTimeGMT", "respirationValue"),
+            "restless": pairs(sl.get("sleepRestlessMoments").unwrap_or(&Value::Null), "startGMT", "value"),
+            "spo2": spo2,
+            "resting_hr": sl.get("restingHeartRate").cloned().unwrap_or(Value::Null),
+            "avg_hrv": sl.get("avgOvernightHrv").cloned().unwrap_or(Value::Null),
+            "hrv_status": sl.get("hrvStatus").cloned().unwrap_or(Value::Null),
+            "bb_change": sl.get("bodyBatteryChange").cloned().unwrap_or(Value::Null),
+        },
+        "day": {
+            "hr": hr.get("heartRateValues").cloned().unwrap_or(Value::Null),
+            "stress": st.get("stressValuesArray").cloned().unwrap_or(Value::Null),
+            "bb": bb,
+            "resp": resp.get("respirationValuesArray").cloned().unwrap_or(Value::Null),
+        },
+        "activities": rows("SELECT activity_id, name, type, start_gmt, start_local, duration_s, distance_m, avg_hr, training_load
+                            FROM activities WHERE date = ?1 ORDER BY start_local", &[&date])?,
+        "baseline": rows("SELECT avg(resting_hr) rhr, avg(hrv_last_night) hrv, avg(sleep_s) sleep_s, avg(sleep_score) score,
+                                 avg(sleep_min_hr) min_hr, avg(sleep_avg_hr) sleep_hr, avg(bb_overnight_gain) bb_gain, avg(sleep_resp_avg) resp
+                          FROM daily WHERE date < ?1 AND date >= date(?1, '-30 day')", &[&date])?,
+    }))
+}
+
+#[tauri::command]
+fn days_with_detail() -> Result<Value, String> {
+    let dir = project_root().join("data/raw/daily");
+    let mut out: Vec<String> = std::fs::read_dir(dir).map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().join("sleep_detail.json").metadata().map(|m| m.len() > 2000).unwrap_or(false))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    out.sort();
+    Ok(json!(out))
+}
+
 fn uv_binary() -> PathBuf {
     // GUI apps do not inherit the shell PATH, so look in the usual install places.
     let home = std::env::var("HOME").unwrap_or_default();
@@ -205,7 +303,7 @@ async fn run_sync(app: AppHandle) -> Result<i32, String> {
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            overview, estimates, zones, mean_max, segments, run_features, dfa, activities, activity, daily, run_sync
+            overview, estimates, zones, mean_max, segments, run_features, dfa, activities, activity, daily, day, days_with_detail, run_sync
         ])
         .run(tauri::generate_context!())
         .expect("error while running Pulse");
@@ -233,6 +331,8 @@ pub fn serve(port: u16) {
             "activities" => activities(),
             "activity" => activity(arg("id")),
             "daily" => daily(arg("days")),
+            "day" => day(query.split('&').filter_map(|kv| kv.split_once('=')).find(|(a, _)| *a == "date").map(|(_, v)| v.to_string()).unwrap_or_default()),
+            "days_with_detail" => days_with_detail(),
             other => Err(format!("unknown command {other}")),
         };
         let cors = tiny_http::Header::from_bytes("Access-Control-Allow-Origin", "*").unwrap();
