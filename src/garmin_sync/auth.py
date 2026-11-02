@@ -16,6 +16,7 @@ from garminconnect import Garmin
 
 SERVICE = "garmin-sync"
 ACCOUNT = "oauth-tokens"
+KEY_ACCOUNT = "personal-api-key"
 
 
 def _save_tokens(client: Garmin) -> None:
@@ -37,11 +38,20 @@ def interactive_login() -> None:
     print(f"Logged in as {client.get_full_name()}. Tokens saved to Keychain ({SERVICE}/{ACCOUNT}).")
 
 
-def get_client() -> Garmin:
-    """Return a logged-in client using the Keychain tokens."""
+def set_api_key() -> None:
+    """Prompt (hidden) for the Garmin Connect Personal API key and store it."""
+    key = getpass.getpass("Garmin Personal API key (hidden): ").strip()
+    if not key:
+        raise SystemExit("No key entered.")
+    keyring.set_password(SERVICE, KEY_ACCOUNT, key)
+    del key
+    print(f"Personal API key saved to Keychain ({SERVICE}/{KEY_ACCOUNT}).")
+
+
+def get_unofficial() -> Garmin | None:
     tokens = keyring.get_password(SERVICE, ACCOUNT)
     if not tokens:
-        raise SystemExit("No Garmin tokens in Keychain. Run `uv run garmin-sync login` in your terminal first.")
+        return None
     client = Garmin()
     client.login(tokenstore=tokens)
     # Tokens may have been refreshed during login; persist the latest.
@@ -49,13 +59,36 @@ def get_client() -> Garmin:
     return client
 
 
-def persist(client: Garmin) -> None:
-    """Write back possibly-refreshed tokens after a sync."""
-    _save_tokens(client)
+def get_client():
+    """Return a Hybrid client: official Personal API first, unofficial login as fallback."""
+    from .personal import Hybrid, PersonalClient
+
+    key = keyring.get_password(SERVICE, KEY_ACCOUNT)
+    personal = PersonalClient(key) if key else None
+    del key
+    unofficial = None
+    try:
+        unofficial = get_unofficial()
+    except Exception as e:
+        print(f"Unofficial login unavailable ({type(e).__name__}); continuing with Personal API only.")
+    return Hybrid(personal, unofficial)
+
+
+def persist(client) -> None:
+    """Write back possibly-refreshed unofficial tokens after a sync."""
+    g = getattr(client, "unofficial", client)
+    if isinstance(g, Garmin):
+        _save_tokens(g)
 
 
 def token_status() -> str:
-    """Describe token presence and expiry without revealing any token."""
+    """Describe credential presence and expiry without revealing any secret."""
+    has_key = keyring.get_password(SERVICE, KEY_ACCOUNT) is not None
+    key_line = "Personal API key: " + ("stored (expiry is shown on Garmin Connect web)" if has_key else "not set") + "\n"
+    return key_line + "Unofficial login: " + _oauth_status()
+
+
+def _oauth_status() -> str:
     tokens = keyring.get_password(SERVICE, ACCOUNT)
     if not tokens:
         return "No tokens stored."
@@ -84,8 +117,9 @@ def token_status() -> str:
 
 
 def logout() -> None:
-    try:
-        keyring.delete_password(SERVICE, ACCOUNT)
-    except keyring.errors.PasswordDeleteError:
-        pass
-    print("Removed Garmin tokens from Keychain.")
+    for account in (ACCOUNT, KEY_ACCOUNT):
+        try:
+            keyring.delete_password(SERVICE, account)
+        except keyring.errors.PasswordDeleteError:
+            pass
+    print("Removed Garmin API key and tokens from Keychain.")

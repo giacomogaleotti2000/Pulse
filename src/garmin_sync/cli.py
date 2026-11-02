@@ -62,9 +62,10 @@ def main() -> None:
     p.add_argument("-v", "--verbose", action="store_true")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("login", help="log in interactively and store tokens in Keychain").set_defaults(func=lambda a: auth.interactive_login())
-    sub.add_parser("logout", help="remove tokens from Keychain").set_defaults(func=lambda a: auth.logout())
-    sub.add_parser("status", help="show whether tokens exist and when they expire").set_defaults(func=lambda a: print(auth.token_status()))
+    sub.add_parser("set-key", help="store your Garmin Personal API key in Keychain (official API)").set_defaults(func=lambda a: auth.set_api_key())
+    sub.add_parser("login", help="optional: unofficial login for metrics the Personal API lacks").set_defaults(func=lambda a: auth.interactive_login())
+    sub.add_parser("logout", help="remove API key and tokens from Keychain").set_defaults(func=lambda a: auth.logout())
+    sub.add_parser("status", help="show which credentials are stored (never prints them)").set_defaults(func=lambda a: print(auth.token_status()))
 
     s = sub.add_parser("sync", help="fetch new data from Garmin, rebuild DB and exports")
     s.add_argument("--since", help="start date for daily/range data (YYYY-MM-DD)")

@@ -19,6 +19,7 @@ from typing import Any, Callable
 from garminconnect import Garmin, GarminConnectTooManyRequestsError
 
 from .paths import RAW
+from .personal import NotSupported
 
 log = logging.getLogger("garmin_sync")
 
@@ -45,6 +46,8 @@ def fetch(path: Path, fn: Callable[[], Any], force: bool = False) -> Any:
         data = fn()
     except GarminConnectTooManyRequestsError as e:
         raise RateLimited(str(e)) from e
+    except NotSupported:
+        return None
     except Exception as e:  # endpoint not supported for this user/device, etc.
         log.debug("fetch failed %s: %s", path, e)
         _write(path.with_suffix(".error.json"), {"error": str(e)[:500]})
@@ -109,6 +112,7 @@ DAILY_CALLS: dict[str, Callable[[Garmin, str], Any]] = {
     "respiration": lambda g, d: g.get_respiration_data(d),
     "spo2": lambda g, d: g.get_spo2_data(d),
     "body_composition": lambda g, d: g.get_body_composition(d),
+    "fitness_age": lambda g, d: g.get_fitnessage_data(d),
 }
 
 
@@ -146,6 +150,8 @@ RANGE_CALLS: dict[str, tuple[int, Callable[[Garmin, str, str], Any]]] = {
     "weigh_ins": (90, lambda g, s, e: g.get_weigh_ins(s, e)),
     "hrv_range": (28, lambda g, s, e: g.get_hrv_data_range(s, e)),
     "training_readiness_range": (28, lambda g, s, e: g.get_training_readiness_range(s, e)),
+    "daily_summaries": (28, lambda g, s, e: g.get_daily_summaries(s, e)),
+    "wellness_activity_summaries": (28, lambda g, s, e: g.get_wellness_activity_summaries(s, e)),
 }
 
 
@@ -169,7 +175,7 @@ def sync_activity_list(g: Garmin) -> list[dict]:
         if not batch:
             break
         out.extend(batch)
-        start += page
+        start += len(batch)
     _write(RAW / "activities" / "_index.json", out)
     return out
 
@@ -195,12 +201,17 @@ def sync_activity(g: Garmin, act: dict) -> bool:
         try:
             blob = g.download_activity(aid, dl_fmt=Garmin.ActivityDownloadFormat.ORIGINAL)
             time.sleep(THROTTLE_S)
-            with zipfile.ZipFile(io.BytesIO(blob)) as z:
-                fits = [n for n in z.namelist() if n.lower().endswith(".fit")]
-                if fits:
-                    fit_path.write_bytes(z.read(fits[0]))
+            if blob[:2] == b"PK":
+                with zipfile.ZipFile(io.BytesIO(blob)) as z:
+                    fits = [n for n in z.namelist() if n.lower().endswith(".fit")]
+                    if fits:
+                        fit_path.write_bytes(z.read(fits[0]))
+            elif blob[8:12] == b".FIT":
+                fit_path.write_bytes(blob)
         except GarminConnectTooManyRequestsError as e:
             raise RateLimited(str(e)) from e
+        except NotSupported:
+            pass
         except Exception as e:
             log.debug("FIT download failed %s: %s", aid, e)
     (base / "_complete").touch()

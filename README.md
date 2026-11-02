@@ -5,14 +5,19 @@ sleep, HRV, resting HR, body battery, stress, training readiness/status/load, VO
 predictions, endurance/hill score, lactate threshold, weight) into local storage, with a
 dashboard and analysis-ready exports.
 
-Uses the unofficial [`garminconnect`](https://github.com/cyberjunky/python-garminconnect) library
-(Garmin has no official personal API).
+Two backends, used together:
+- **Garmin Connect Personal API** (official, self-generated key; preferred): activities, FIT files,
+  sleep, HRV, daily summaries, body battery, stress, SpO2, weight, HR zones, fitness age.
+- **Unofficial login** via [`garminconnect`](https://github.com/cyberjunky/python-garminconnect) (optional):
+  adds what the Personal API lacks: training status/readiness, acute/chronic load, VO2max trend,
+  race predictions, endurance/hill score, lactate threshold, splits, weather.
 
 ## Setup
 
 ```bash
 uv sync
-uv run garmin-sync login      # you type email/password/MFA; only OAuth tokens are kept, in macOS Keychain
+uv run garmin-sync set-key    # paste your Personal API key (hidden prompt) -> macOS Keychain
+uv run garmin-sync login      # optional: email/password/MFA; only OAuth tokens are kept, in Keychain
 uv run garmin-sync sync       # first run downloads full history (resumable; rerun if rate-limited)
 uv run garmin-sync dashboard  # http://localhost:8501
 ```
@@ -21,7 +26,8 @@ uv run garmin-sync dashboard  # http://localhost:8501
 
 | command | what it does |
 |---|---|
-| `login` / `logout` | store / remove OAuth tokens in Keychain (`garmin-sync` / `oauth-tokens`) |
+| `set-key` | store Personal API key in Keychain (`garmin-sync` / `personal-api-key`) |
+| `login` / `logout` | store unofficial OAuth tokens / remove all credentials |
 | `status` | token presence + expiry (never prints the token) |
 | `sync [--since YYYY-MM-DD] [--days N] [--limit-activities N]` | fetch new data → raw → SQLite → `analysis/` |
 | `build [--samples]` | rebuild SQLite + exports from `data/raw` offline |

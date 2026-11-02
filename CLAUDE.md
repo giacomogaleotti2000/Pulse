@@ -4,9 +4,10 @@ Giacomo is an experienced runner preparing for a marathon on **2026-11-27**.
 This repo syncs his Garmin data locally (see README.md).
 
 ## Secrets: hard rules
-- Garmin OAuth tokens live only in macOS Keychain (service `garmin-sync`, account `oauth-tokens`).
+- Garmin credentials live only in macOS Keychain, service `garmin-sync`: accounts
+  `personal-api-key` (official Personal API key) and `oauth-tokens` (optional unofficial login).
 - Never read them: no `security find-generic-password`, `keyring get`, or code that prints
-  `keyring.get_password`. Never run `garmin-sync login` (Giacomo runs it himself).
+  `keyring.get_password`. Never run `garmin-sync set-key` or `login` (Giacomo runs them himself).
 - `garmin-sync status` is safe (prints only expiry). `garmin-sync sync` is safe to run.
 
 ## Training analysis: where to look

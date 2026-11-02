@@ -302,7 +302,7 @@ def build_activities(con: sqlite3.Connection, rebuild_samples: bool = False) -> 
 def _daily_row(day: str, d: Path) -> dict:
     s = _load(d / "summary.json") or {}
     sl = _load(d / "sleep.json") or {}
-    sd = sl.get("dailySleepDTO") or {}
+    sd = sl.get("dailySleepDTO") or (sl if "sleepTimeSeconds" in sl else {})  # unofficial wraps, Personal API does not
     hrv = (_load(d / "hrv.json") or {}).get("hrvSummary") or {}
     tr = _first(_load(d / "training_readiness.json")) or {}
     ts = _load(d / "training_status.json") or {}
