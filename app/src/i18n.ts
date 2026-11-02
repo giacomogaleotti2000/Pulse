@@ -169,6 +169,21 @@ const IT: Record<string, string> = {
   "Intensity distribution, last 4 weeks": "Distribuzione dell'intensità, ultime 4 settimane", "by pace": "per passo", "by HR": "per FC", "By pace": "Per passo",
   easy: "facile", heavy: "pesante", severe: "severo", "A typical endurance distribution is ~75–80% easy.": "Una distribuzione tipica per la resistenza è ~75–80% facile.",
   "Zone boundaries over time": "Limiti delle zone nel tempo", "Zones move with your critical speed: as CS improves, every zone gets faster.": "Le zone si muovono con la tua velocità critica: quando la CS migliora, ogni zona diventa più veloce.",
+  // trainings
+  Trainings: "Allenamenti", "Workouts personalised from your models: to refine the estimates, or to move load and performance where you want":
+    "Allenamenti personalizzati dai tuoi modelli: per affinare le stime, o per portare carico e prestazione dove vuoi",
+  Today: "Oggi", "Refine the estimates": "Affinare le stime", "Build performance": "Aumentare la prestazione", "Reduce load": "Ridurre il carico",
+  For: "Per", "Workouts that refine this estimate": "Allenamenti che affinano questa stima", "Recommended, in order": "Consigliati, in ordine",
+  "How reliable are your estimates": "Quanto sono affidabili le tue stime", calibrate: "calibrazione", build: "costruzione", maintain: "mantenimento", reduce: "scarico",
+  maximal: "massimale", hard: "duro", moderate: "moderato", "fits today": "adatto oggi", "better when recovered": "meglio quando recuperato",
+  load: "carico", "form tomorrow": "condizione domani", accurate: "accurata", "medium confidence": "affidabilità media",
+  "Open trainings that improve this estimate": "Apri gli allenamenti che migliorano questa stima", "Prediction confidence": "Affidabilità delle previsioni",
+  "Body or legs still carrying load: hard and calibration sessions are ranked down today. Pick an easy option, then come back for the tests.":
+    "Corpo o gambe ancora carichi: oggi le sedute dure e i test sono in fondo alla lista. Scegli qualcosa di facile e torna ai test quando sei fresco.",
+  "Recovered: a good day for a calibration test or a quality session.": "Recuperato: buona giornata per un test di calibrazione o una seduta di qualità.",
+  "Recovery baselines": "Riferimenti di recupero",
+  "Expected load": "Carico atteso", "Form tomorrow": "Condizione domani", "Planned profile: pace and expected heart rate": "Profilo previsto: passo e frequenza cardiaca attesa",
+  Step: "Fase", "Expected HR": "FC attesa", Note: "Nota", "What to expect": "Cosa aspettarsi", Refines: "Affina", "How Pulse reads it": "Come lo legge Pulse", "Before you go": "Prima di partire",
   // history panel
   min: "min", max: "max", "change in period": "variazione nel periodo", "How it is computed": "Come si calcola", "Open page": "Apri pagina", All: "Tutto",
   "Pace at your reference heart rate": "Passo alla tua FC di riferimento",

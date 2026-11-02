@@ -294,7 +294,7 @@ def _migrate(con: sqlite3.Connection) -> None:
 
 
 def run(force_features: bool = False) -> dict:
-    from . import body, load
+    from . import body, load, trainings
 
     con = sqlite3.connect(DB_PATH)
     con.executescript(SCHEMA)
@@ -303,5 +303,6 @@ def run(force_features: bool = False) -> dict:
     e = compute_estimates(con)
     l = load.compute(con)
     b = body.compute(con)
+    w = trainings.compute(con)
     con.close()
-    return {"features_computed": n, "estimates": e, "load_days": l, "body_days": b}
+    return {"features_computed": n, "estimates": e, "load_days": l, "body_days": b, "workouts": w}

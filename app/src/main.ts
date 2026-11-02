@@ -34,13 +34,14 @@ const ICONS: Record<string, string> = {
   zones: '<rect x="3" y="4" width="18" height="4" rx="1"/><rect x="3" y="10" width="13" height="4" rx="1"/><rect x="3" y="16" width="8" height="4" rx="1"/>',
   activities: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>',
   load: '<path d="M3 17l5-6 4 3 5-8 4 5"/><path d="M3 21h18"/>',
+  trainings: '<path d="M6 4v16M18 4v16M3 8h3M3 16h3M18 8h3M18 16h3M6 12h12"/>',
   predictions: '<circle cx="12" cy="12" r="9"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="3"/>',
   body: '<path d="M12 21s-7-4.5-9-9.5C1.5 7 5 3 8.5 4.5 10.5 5.3 12 7 12 7s1.5-1.7 3.5-2.5C19 3 22.5 7 21 11.5 19 16.5 12 21 12 21z"/>',
   lab: '<path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/>',
   methods: '<path d="M4 4h12a4 4 0 0 1 4 4v12H8a4 4 0 0 1-4-4z"/><path d="M8 9h8M8 13h6"/>',
 };
 const PAGES: [string, string][] = [
-  ["overview", "Overview"], ["predictions", "Predictions"], ["thresholds", "Thresholds"], ["zones", "Zones"], ["load", "Load"], ["activities", "Activities"],
+  ["overview", "Overview"], ["predictions", "Predictions"], ["thresholds", "Thresholds"], ["zones", "Zones"], ["load", "Load"], ["trainings", "Trainings"], ["activities", "Activities"],
   ["body", "Body"], ["lab", "Lab"], ["methods", "Methods"],
 ];
 
@@ -159,6 +160,15 @@ const HIST_BY_LABEL: Record<string, string> = {
 };
 
 let histEst: Row[] = [];
+let CONF: Record<string, Row> = {};
+const CONF_OF: Record<string, string> = { cs: "cs", lt2_hr: "lt2_hr", lt1_hr: "lt1", hrvt: "hrvt", recovery: "recovery" };
+const tr = (x: any) => (x && typeof x === "object" ? x[getLang()] ?? x.en : x ?? "");
+function confBadge(metric: string) {
+  const c = CONF[metric];
+  if (!c) return "";
+  const cls = c.level === "high" ? "good" : c.level === "medium" ? "warn" : "bad";
+  return `<span class="flag ${cls} conf" data-conf="${metric}" title="${t("Open trainings that improve this estimate")}">${t(c.level === "high" ? "accurate" : c.level === "medium" ? "medium confidence" : "low confidence")} ›</span>`;
+}
 async function openHistory(key: string, range = 365) {
   const h = HIST[key];
   if (!h) return;
@@ -216,8 +226,9 @@ async function openHistory(key: string, range = 365) {
   $("#h-page")?.addEventListener("click", () => { close(); go(h.page!); });
 }
 function bindHistory(root: HTMLElement) {
+  root.querySelectorAll<HTMLElement>("[data-conf]").forEach((el) => el.addEventListener("click", (ev) => { ev.stopPropagation(); go("trainings", { metric: el.dataset.conf }); }));
   root.querySelectorAll<HTMLElement>("[data-hist]").forEach((el) => el.addEventListener("click", (ev) => {
-    if ((ev.target as HTMLElement).closest("[data-info]")) return;
+    if ((ev.target as HTMLElement).closest("[data-info],[data-conf]")) return;
     openHistory(el.dataset.hist!);
   }));
 }
@@ -324,6 +335,7 @@ async function go(page: string, arg?: any) {
     latest = {};
     est.forEach((r) => (latest[r.metric] = r));
     histEst = est;
+    try { CONF = Object.fromEntries((await call<Row>("trainings")).confidence.map((c: Row) => [c.metric, c])); } catch { CONF = {}; }
     await (VIEWS[page] ?? VIEWS.overview)(main, est, arg);
   } catch (e) {
     main.innerHTML = `<div class="empty">Could not load data: ${e}</div>`;
@@ -336,8 +348,9 @@ async function go(page: string, arg?: any) {
 
 function kpi(label: string, value: string, unit: string, meta: string, id?: string, accent = false, delta?: string) {
   const hk = HIST_BY_LABEL[label] ?? (label.startsWith(t("Pace @")) ? "ref_pace" : undefined);
+  const cb = hk && CONF_OF[hk] ? confBadge(CONF_OF[hk]) : "";
   return `<div class="card kpi ${accent ? "accent" : ""} ${hk ? "clickable" : ""}" ${hk ? `data-hist="${hk}"` : ""}><div class="label">${label}${id ? info(id) : ""}</div>
-    <div class="value">${value}<small>${unit}</small></div><div class="meta">${meta}</div>${delta ? `<div class="delta">${delta}</div>` : ""}</div>`;
+    <div class="value">${value}<small>${unit}</small></div><div class="meta">${meta}</div>${delta ? `<div class="delta">${delta}</div>` : ""}${cb ? `<div class="confrow">${cb}</div>` : ""}</div>`;
 }
 const series = (est: Row[], m: string, f: (v: number) => number | null = (v) => v) =>
   est.filter((r) => r.metric === m).map((r) => ({ d: r.date, v: f(r.value), lo: r.lo != null ? f(r.lo) : null, hi: r.hi != null ? f(r.hi) : null }));
@@ -495,7 +508,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
     ];
     const DOMAIN = ["moderate", "moderate", "heavy", "heavy → CS", "severe"];
     el.innerHTML = `${header("Zones", "Anchored to your critical speed and mapped to your own HR-pace relation, not % of max HR")}
-      <div class="card"><h3>Personal zones ${info("zones")}</h3>
+      <div class="card"><h3>Personal zones ${info("zones")} ${confBadge("zones")}</h3>
         ${zones.length ? `<div class="ladder">${zones.slice().reverse().map((z, ri) => {
           const i = zones.length - 1 - ri;
           const hr = `${z.hr_lo ? Math.round(z.hr_lo) : "…"}–${z.hr_hi ? Math.round(z.hr_hi) : "…"} bpm`;
@@ -966,6 +979,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
           ${gg ? `<div class="delta">Garmin ${hms(gg.value)}</div>` : ""}</div>`;
       }).join("")}</div>
 
+      <div class="confrow" style="margin-top:12px">${t("Prediction confidence")}: ${confBadge("predictions")}</div>
       <div class="section-title">${t(label)} · ${t("How the estimate is built")}</div>
       <div class="grid g-21">
         <div class="card"><h3>${t("Models compared")} ${info("race")}</h3><div class="chart" id="c-models" style="height:240px"></div>
@@ -1098,6 +1112,58 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
     }
   },
 
+  async trainings(el, _est, arg?: { metric?: string; goal?: string }) {
+    const d = await call<Row>("trainings");
+    const conf: Row[] = d.confidence;
+    const st: Record<string, number> = Object.fromEntries((d.state as Row[]).map((x) => [x.key, x.value]));
+    const W: Row[] = (d.workouts as Row[]).map((w) => ({ ...JSON.parse(w.data), rank: w }));
+    const goal = arg?.goal ?? (arg?.metric ? "accuracy" : "accuracy");
+    const metric = arg?.metric;
+    const GOALS: [string, string][] = [["accuracy", "Refine the estimates"], ["build", "Build performance"], ["maintain", "Maintain"], ["reduce", "Reduce load"]];
+    const CONF_NAME: Record<string, string> = { cs: "Critical speed", lt2_hr: "LT2 heart rate", lt1: "LT1 heart rate", hrvt: "HRV thresholds",
+      predictions: "Race predictions", durability: "Durability", zones: "Personal zones", recovery: "Recovery baselines" };
+    const legs = st.load_prev != null && st.ctl ? st.load_prev > 1.5 * st.ctl : false;
+    const fatigued = (st.recovery ?? 60) < 45 || (st.tsb ?? 0) < -25 || (st.acwr ?? 1) > 1.4 || legs;
+    const list = W.filter((w) => !metric || (w.targets ?? []).includes(metric)).sort((a, b) => b.rank[`rank_${goal}`] - a.rank[`rank_${goal}`]);
+    const intenLabel: Record<string, string> = { max: "maximal", hard: "hard", moderate: "moderate", easy: "easy", rest: "rest" };
+    const okToday = (w: Row) => !(fatigued && (w.intensity === "max" || w.intensity === "hard" || w.intensity === "moderate"));
+    el.innerHTML = `${header("Trainings", "Workouts personalised from your models: to refine the estimates, or to move load and performance where you want")}
+      <div class="card today ${fatigued ? "warn" : "good"}">
+        <div><b>${t("Today")}</b> · ${t("recovery")} ${num(st.recovery)} · ${t("yesterday's load")} ${num(st.load_prev)} · ${t("Form (TSB)")} ${st.tsb > 0 ? "+" : ""}${num(st.tsb)} · ACWR ${num(st.acwr, 2)}</div>
+        <div class="today-msg">${fatigued ? t("Body or legs still carrying load: hard and calibration sessions are ranked down today. Pick an easy option, then come back for the tests.") : t("Recovered: a good day for a calibration test or a quality session.")}</div>
+      </div>
+      <div class="goals">${GOALS.map(([g, l]) => `<span data-goal="${g}" class="${g === goal && !metric ? "on" : ""}">${t(l)}</span>`).join("")}
+        ${metric ? `<span class="on">${t("For")}: ${t(CONF_NAME[metric] ?? metric)} ✕</span>` : ""}</div>
+
+      <div class="grid g-21" style="margin-top:8px">
+        <div>
+          <div class="section-title" style="margin-top:6px">${metric ? t("Workouts that refine this estimate") : t("Recommended, in order")}</div>
+          <div class="wlist">${list.map((w, i) => `<div class="card wcard ${i === 0 ? "best" : ""}" data-w="${w.id}">
+            <div class="wtop"><span class="tag ${w.category}">${t(w.category)}</span><span class="tag inten-${w.intensity}">${t(intenLabel[w.intensity])}</span>
+              ${okToday(w) ? `<span class="flag good">${t("fits today")}</span>` : `<span class="flag warn">${t("better when recovered")}</span>`}</div>
+            <h3 class="wname">${tr(w.name)}</h3><p class="wpurpose">${tr(w.purpose)}</p>
+            <div class="chips"><span class="chip">${hms(w.dur_s)}</span><span class="chip">${(w.dist_m / 1000).toFixed(1)} km</span>
+              <span class="chip">${t("load")} <b>${num(w.load)}</b></span><span class="chip">${t("form tomorrow")} <b>${w.tsb_tomorrow > 0 ? "+" : ""}${num(w.tsb_tomorrow)}</b></span>
+              ${(w.targets ?? []).filter((m: string) => CONF[m]).map((m: string) => `<span class="chip">${t(CONF_NAME[m] ?? m)} ${confBadge(m).replace(/ ›/, "")}</span>`).join("")}</div>
+          </div>`).join("")}</div>
+        </div>
+        <div>
+          <div class="section-title" style="margin-top:6px">${t("How reliable are your estimates")}</div>
+          <div class="card">${conf.sort((a, b) => a.score - b.score).map((c) => `<div class="confline" data-goto="${c.metric}">
+              <div class="cl-head"><span>${t(CONF_NAME[c.metric] ?? c.metric)}</span>${confBadge(c.metric)}</div>
+              <div class="cl-bar"><div style="width:${c.score}%;background:${c.level === "high" ? C.green : c.level === "medium" ? C.amber : C.red}"></div></div>
+              <div class="cl-why">${(JSON.parse(c.reasons) as any[]).map(tr).join(" · ")}</div></div>`).join("")}</div>
+        </div>
+      </div>`;
+    el.querySelectorAll<HTMLElement>("[data-goal]").forEach((g) => g.addEventListener("click", () => go("trainings", { goal: g.dataset.goal })));
+    el.querySelectorAll<HTMLElement>(".goals span.on:not([data-goal])").forEach((g) => g.addEventListener("click", () => go("trainings", {})));
+    el.querySelectorAll<HTMLElement>("[data-goto]").forEach((g) => g.addEventListener("click", (ev) => { ev.stopPropagation(); go("trainings", { metric: g.dataset.goto }); }));
+    el.querySelectorAll<HTMLElement>("[data-w]").forEach((c) => c.addEventListener("click", (ev) => {
+      if ((ev.target as HTMLElement).closest("[data-conf]")) return;
+      openWorkout(W.find((w) => w.id === c.dataset.w)!, CONF_NAME);
+    }));
+  },
+
   async load(el) {
     const d = await call<Row>("load");
     const daily: Row[] = d.daily;
@@ -1176,6 +1242,48 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
       <div class="methods">${Object.keys(DOCS).map((id) => doc(id)!).map((d) => `<div class="card" data-info="${d.id}"><h3>${d.name}</h3><p>${d.short}</p></div>`).join("")}</div>`;
   },
 };
+
+
+function openWorkout(w: Row, CONF_NAME: Record<string, string>) {
+  const steps: Row[] = w.steps ?? [];
+  $("#modal")!.className = "modal wide";
+  $("#modal")!.innerHTML = `
+    <div class="hist-head"><div><div class="wtop"><span class="tag ${w.category}">${t(w.category)}</span></div><h2>${tr(w.name)}</h2><div class="muted">${tr(w.purpose)}</div></div></div>
+    <div class="plan" style="grid-template-columns:repeat(4,1fr);margin-top:14px">
+      <div><span>${t("Duration")}</span><b>${hms(w.dur_s)}</b></div><div><span>${t("Distance")}</span><b>${(w.dist_m / 1000).toFixed(1)} km</b></div>
+      <div><span>${t("Expected load")}</span><b>${num(w.load)}</b></div><div><span>${t("Form tomorrow")}</span><b>${w.tsb_tomorrow > 0 ? "+" : ""}${num(w.tsb_tomorrow)}</b></div>
+    </div>
+    ${steps.length ? `<h3 class="sub">${t("Planned profile: pace and expected heart rate")}</h3><div class="chart" id="c-wprof" style="height:240px"></div>
+    <div class="table-wrap" style="max-height:240px"><table><thead><tr><th>${t("Step")}</th><th class="num">${t("Time")}</th><th class="num">${t("Pace")}</th><th class="num">${t("Expected HR")}</th><th>${t("Note")}</th></tr></thead>
+      <tbody>${steps.map((x) => `<tr><td>${tr(x.label)}</td><td class="num">${hms(x.dur_s)}</td><td class="num">${x.all_out ? "≥ " : ""}${x.pace_hi}–${x.pace_lo}</td><td class="num">${x.hr ? Math.round(x.hr) + " bpm" : "–"}</td><td style="color:var(--text-2)">${tr(x.note)}</td></tr>`).join("")}</tbody></table></div>` : ""}
+    <div class="grid g-2" style="margin-top:14px">
+      <div><h3 class="sub">${t("What to expect")}</h3><ul class="wl">${(w.expect ?? []).map((x: any) => `<li>${tr(x)}</li>`).join("")}</ul>
+        ${(w.targets ?? []).length ? `<h3 class="sub">${t("Refines")}</h3><div class="chips">${w.targets.map((m: string) => `<span class="chip">${t(CONF_NAME[m] ?? m)} ${CONF[m] ? confBadge(m).replace(/ ›/, "") : ""}</span>`).join("")}</div>` : ""}</div>
+      <div>${(w.read ?? []).length ? `<h3 class="sub">${t("How Pulse reads it")}</h3><ul class="wl">${w.read.map((x: any) => `<li>${tr(x)}</li>`).join("")}</ul>` : ""}
+        ${(w.cautions ?? []).length ? `<h3 class="sub">${t("Before you go")}</h3><ul class="wl">${w.cautions.map((x: any) => `<li>${tr(x)}</li>`).join("")}</ul>` : ""}</div>
+    </div>
+    <div class="modal-actions"><button class="btn" id="w-close">${t("Close")}</button></div>`;
+  $("#modal-bg")!.classList.add("open");
+  $("#w-close")!.addEventListener("click", () => { $("#modal-bg")!.classList.remove("open"); $("#modal")!.className = "modal"; });
+  if (!steps.length) return;
+  const pts: number[][] = [], hr: number[][] = [];
+  steps.forEach((x) => {
+    const a0 = x.t0 / 60, a1 = (x.t0 + x.dur_s) / 60;
+    pts.push([a0, minkm(x.v)!], [a1, minkm(x.v)!]);
+    if (x.hr) hr.push([a0, x.hr], [a1, x.hr]);
+  });
+  chart($("#c-wprof"), {
+    tooltip: { trigger: "axis" }, legend: { top: 0, right: 0 }, axisPointer: { link: [{ xAxisIndex: "all" }] },
+    grid: [{ top: 30, height: "38%", left: 56, right: 16 }, { top: "62%", height: "26%", left: 56, right: 16 }],
+    xAxis: [{ type: "value", gridIndex: 0, axisLabel: { show: false }, max: (steps.at(-1)!.t0 + steps.at(-1)!.dur_s) / 60 },
+            { type: "value", gridIndex: 1, axisLabel: { formatter: "{value}′" }, max: (steps.at(-1)!.t0 + steps.at(-1)!.dur_s) / 60 }],
+    yAxis: [{ type: "value", gridIndex: 0, inverse: true, scale: true, axisLabel: { formatter: minLabel } }, { type: "value", gridIndex: 1, scale: true }],
+    series: [
+      glowLine(t("Pace"), pts, C.cyan, true, { xAxisIndex: 0, yAxisIndex: 0, smooth: false, tooltip: { valueFormatter: (v: number) => minLabel(v) + " /km" } }),
+      glowLine(t("Expected HR"), hr, C.coral, false, { xAxisIndex: 1, yAxisIndex: 1, smooth: false }),
+    ],
+  });
+}
 
 const FLAG_TEXT: Record<string, string> = {
   hrv_suppressed: "HRV below your normal band for 3+ days",

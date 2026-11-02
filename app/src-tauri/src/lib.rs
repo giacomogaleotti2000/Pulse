@@ -391,6 +391,15 @@ fn history(table: String, col: String) -> Result<Value, String> {
 }
 
 #[tauri::command]
+fn trainings() -> Result<Value, String> {
+    Ok(json!({
+        "confidence": rows("SELECT * FROM confidence", &[])?,
+        "workouts": rows("SELECT * FROM workouts", &[])?,
+        "state": rows("SELECT * FROM training_state", &[])?,
+    }))
+}
+
+#[tauri::command]
 fn days_with_detail() -> Result<Value, String> {
     let dir = profile_dir().join("raw/daily");
     let Ok(rd) = std::fs::read_dir(dir) else { return Ok(json!([])) };
@@ -454,7 +463,7 @@ async fn run_sync(app: AppHandle) -> Result<i32, String> {
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            overview, estimates, zones, mean_max, segments, run_features, dfa, activities, activity, daily, day, days_with_detail, run_sync, profiles, set_profile, add_profile, load, body, predictions, zones_detail, history
+            overview, estimates, zones, mean_max, segments, run_features, dfa, activities, activity, daily, day, days_with_detail, run_sync, profiles, set_profile, add_profile, load, body, predictions, zones_detail, history, trainings
         ])
         .run(tauri::generate_context!())
         .expect("error while running Pulse");
@@ -489,6 +498,7 @@ pub fn serve(port: u16) {
             "body" => body(),
             "predictions" => predictions(),
             "zones_detail" => zones_detail(),
+            "trainings" => trainings(),
             "history" => {
                 let get = |k: &str| query.split('&').filter_map(|kv| kv.split_once('=')).find(|(a, _)| *a == k).map(|(_, v)| v.to_string()).unwrap_or_default();
                 history(get("table"), get("col"))
