@@ -118,6 +118,110 @@ function openAddAthlete() {
   });
 }
 
+
+// ---------------------------------------------------------------- history panel (click any KPI)
+type HistSpec = { title: string; src: "est" | "daily" | "body_daily" | "load_daily"; key: string; fmt: (v: number) => string;
+  unit?: string; inverse?: boolean; scale?: (v: number) => number; ref?: string; refName?: string; page?: string; doc?: string };
+const fPace = (v: number) => minLabel(v) + " /km";
+const HIST: Record<string, HistSpec> = {
+  cs: { title: "Critical speed", src: "est", key: "cs_mps", scale: (v) => 1000 / v / 60, fmt: fPace, inverse: true, page: "thresholds", doc: "cs" },
+  lt2_hr: { title: "LT2 heart rate", src: "est", key: "lt2_hr", fmt: (v) => v.toFixed(0) + " bpm", ref: "garmin_lthr", refName: "Garmin LTHR", page: "thresholds", doc: "lt2_hr" },
+  lt1_hr: { title: "LT1 heart rate", src: "est", key: "lt1_hr", fmt: (v) => v.toFixed(0) + " bpm", page: "thresholds", doc: "lt1" },
+  hrvt: { title: "HRV thresholds", src: "est", key: "hrvt1_hr", fmt: (v) => v.toFixed(0) + " bpm", page: "thresholds", doc: "hrvt" },
+  cp: { title: "Critical power", src: "est", key: "cp_w", fmt: (v) => v.toFixed(0) + " W", ref: "garmin_ftp_w", refName: "Garmin FTP", page: "thresholds", doc: "cp" },
+  dprime: { title: "D′ reserve", src: "est", key: "dprime_m", fmt: (v) => v.toFixed(0) + " m", page: "lab", doc: "dprime" },
+  ref_pace: { title: "Pace at your reference heart rate", src: "est", key: "speed_at_ref_hr", scale: (v) => 1000 / v / 60, fmt: fPace, inverse: true, page: "thresholds", doc: "pace145" },
+  ef: { title: "Efficiency (28d)", src: "est", key: "ef_28d", scale: (v) => v * 60, fmt: (v) => v.toFixed(2) + " m/min/bpm", page: "lab", doc: "ef" },
+  hrv: { title: "Overnight HRV", src: "daily", key: "hrv_last_night", fmt: (v) => v.toFixed(0) + " ms", page: "body", doc: "hrv_night" },
+  rhr: { title: "Resting HR", src: "daily", key: "resting_hr", fmt: (v) => v.toFixed(0) + " bpm", page: "body", doc: "rhr" },
+  vo2: { title: "VO2max (Garmin)", src: "daily", key: "vo2max_run", fmt: (v) => v.toFixed(1), page: "thresholds" },
+  sleep_score: { title: "Sleep score", src: "daily", key: "sleep_score", fmt: (v) => v.toFixed(0), page: "body" },
+  sleep: { title: "Sleep", src: "daily", key: "sleep_s", scale: (v) => v / 3600, fmt: (v) => v.toFixed(1) + " h", page: "body" },
+  sleep_min_hr: { title: "Lowest sleep HR", src: "daily", key: "sleep_min_hr", fmt: (v) => v.toFixed(0) + " bpm", page: "body" },
+  bb_gain: { title: "Body battery recharged", src: "daily", key: "bb_overnight_gain", fmt: (v) => "+" + v.toFixed(0), page: "body" },
+  resp: { title: "Breathing · SpO2", src: "daily", key: "sleep_resp_avg", fmt: (v) => v.toFixed(1) + " brpm", page: "body" },
+  stress: { title: "Stress (daily average)", src: "daily", key: "stress_avg", fmt: (v) => v.toFixed(0), page: "body" },
+  bb: { title: "Body battery", src: "daily", key: "bb_high", fmt: (v) => v.toFixed(0), page: "body" },
+  steps: { title: "Steps", src: "daily", key: "steps", fmt: (v) => Math.round(v).toLocaleString(), page: "body" },
+  recovery: { title: "Overnight recovery", src: "body_daily", key: "readiness", fmt: (v) => v.toFixed(0), page: "body", doc: "readiness" },
+  ctl: { title: "Fitness (CTL)", src: "load_daily", key: "ctl", fmt: (v) => v.toFixed(0), page: "load", doc: "load_model" },
+  atl: { title: "Fatigue (ATL)", src: "load_daily", key: "atl", fmt: (v) => v.toFixed(0), page: "load", doc: "load_model" },
+  tsb: { title: "Form (TSB)", src: "load_daily", key: "tsb", fmt: (v) => (v > 0 ? "+" : "") + v.toFixed(0), page: "load", doc: "load_model" },
+  acwr: { title: "ACWR", src: "load_daily", key: "acwr", fmt: (v) => v.toFixed(2), page: "load", doc: "load_model" },
+  monotony: { title: "Monotony", src: "load_daily", key: "monotony", fmt: (v) => v.toFixed(2), page: "load", doc: "load_model" },
+};
+const HIST_BY_LABEL: Record<string, string> = {
+  "Critical speed": "cs", "Critical speed · LT2": "cs", "LT2 heart rate": "lt2_hr", "LT1 heart rate": "lt1_hr", "HRV thresholds": "hrvt",
+  "Critical power": "cp", "D′ reserve": "dprime", "Efficiency (28d)": "ef", "HRV last night": "hrv", "Overnight HRV": "hrv",
+  "Resting HR": "rhr", "VO2max (Garmin)": "vo2", "Sleep score": "sleep_score", Sleep: "sleep", "Lowest sleep HR": "sleep_min_hr",
+  "Body battery recharged": "bb_gain", "Breathing · SpO2": "resp", "Stress (daily average)": "stress", "Body battery": "bb", Steps: "steps",
+  "Fitness (CTL)": "ctl", "Fatigue (ATL)": "atl", "Form (TSB)": "tsb", ACWR: "acwr", Monotony: "monotony",
+};
+
+let histEst: Row[] = [];
+async function openHistory(key: string, range = 365) {
+  const h = HIST[key];
+  if (!h) return;
+  let pts: { d: string; v: number; lo?: number | null; hi?: number | null }[];
+  const sc = h.scale ?? ((v: number) => v);
+  let ref: [string, number][] = [];
+  if (h.src === "est") {
+    pts = histEst.filter((e) => e.metric === h.key).map((e) => ({ d: e.date, v: sc(e.value), lo: e.lo != null ? sc(e.lo) : null, hi: e.hi != null ? sc(e.hi) : null }));
+    if (h.ref) ref = histEst.filter((e) => e.metric === h.ref).map((e) => [e.date, sc(e.value)]);
+  } else {
+    const r = await call<Row[]>("history", { table: h.src, col: h.key });
+    pts = r.map((x) => ({ d: x.date, v: sc(x.value) }));
+  }
+  const cut = range ? new Date(Date.now() - range * 86400000).toISOString().slice(0, 10) : "";
+  const shown = pts.filter((p) => p.d >= cut);
+  const vals = shown.map((p) => p.v);
+  const last = pts.at(-1);
+  const first = shown[0];
+  const mean = vals.reduce((a, b) => a + b, 0) / (vals.length || 1);
+  const d = h.doc ? (getLang() === "it" ? { ...DOCS[h.doc], ...DOCS_IT[h.doc] } : DOCS[h.doc]) : null;
+  const R = [[90, "3M"], [180, "6M"], [365, "1Y"], [0, t("All")]] as [number, string][];
+  $("#modal")!.className = "modal wide";
+  $("#modal")!.innerHTML = `
+    <div class="hist-head"><div><h2>${t(h.title)}</h2>${d ? `<div class="muted">${d.short}</div>` : ""}</div>
+      <div class="hist-now">${last ? h.fmt(last.v) : "–"}<span>${last?.d ?? ""}</span></div></div>
+    <div class="ranges">${R.map(([n, l]) => `<span data-range="${n}" class="${n === range ? "on" : ""}">${l}</span>`).join("")}</div>
+    <div class="chart" id="c-hist" style="height:320px"></div>
+    <div class="chips">
+      <span class="chip">${t("min")} <b>${vals.length ? h.fmt(Math.min(...vals)) : "–"}</b></span>
+      <span class="chip">${t("max")} <b>${vals.length ? h.fmt(Math.max(...vals)) : "–"}</b></span>
+      <span class="chip">${t("average")} <b>${vals.length ? h.fmt(mean) : "–"}</b></span>
+      <span class="chip">${t("change in period")} <b>${first && last ? (last.v - first.v > 0 ? "+" : "") + (h.fmt(Math.abs(last.v - first.v)).replace(/^\\+/, "")) : "–"}</b>${first && last && last.v < first.v ? " ↓" : first && last && last.v > first.v ? " ↑" : ""}</span>
+    </div>
+    <div class="modal-actions">
+      ${h.doc ? `<button class="btn ghost" id="h-doc">${t("How it is computed")}</button>` : ""}
+      ${h.page ? `<button class="btn ghost" id="h-page">${t("Open page")} →</button>` : ""}
+      <button class="btn" id="h-close">${t("Close")}</button></div>`;
+  $("#modal-bg")!.classList.add("open");
+  const hasBand = shown.some((p) => p.lo != null && p.hi != null);
+  chart($("#c-hist"), {
+    tooltip: { trigger: "axis", valueFormatter: (v: number) => (v == null ? "–" : h.fmt(v)) },
+    legend: ref.length ? { top: 0, right: 0, data: [t(h.title), h.refName] } : undefined, grid: { top: 30, left: 64 },
+    xAxis: { type: "time" },
+    yAxis: { type: "value", scale: true, inverse: !!h.inverse, axisLabel: { formatter: (v: number) => h.fmt(v).split(" ")[0] } },
+    series: [
+      ...(hasBand ? band("band", shown.map((p) => [p.d, p.lo == null || p.hi == null ? null : Math.min(p.lo, p.hi)]), shown.map((p) => [p.d, p.lo == null || p.hi == null ? null : Math.max(p.lo, p.hi)]), C.cyan) : []),
+      glowLine(t(h.title), shown.map((p) => [p.d, p.v]), C.cyan, !hasBand, { showSymbol: shown.length < 60, symbolSize: 4 }),
+      ...(ref.length ? [glowLine(h.refName!, ref.filter((r) => r[0] >= cut), C.amber, false, { lineStyle: { width: 1.5, type: "dashed", color: C.amber } })] : []),
+    ],
+  });
+  document.querySelectorAll<HTMLElement>("[data-range]").forEach((b) => b.addEventListener("click", () => openHistory(key, Number(b.dataset.range))));
+  const close = () => { $("#modal-bg")!.classList.remove("open"); $("#modal")!.className = "modal"; };
+  $("#h-close")!.addEventListener("click", close);
+  $("#h-doc")?.addEventListener("click", () => openDrawer(h.doc!, nowText(h.doc!)));
+  $("#h-page")?.addEventListener("click", () => { close(); go(h.page!); });
+}
+function bindHistory(root: HTMLElement) {
+  root.querySelectorAll<HTMLElement>("[data-hist]").forEach((el) => el.addEventListener("click", (ev) => {
+    if ((ev.target as HTMLElement).closest("[data-info]")) return;
+    openHistory(el.dataset.hist!);
+  }));
+}
+
 // ---------------------------------------------------------------- info drawer
 let latest: Record<string, Row> = {};
 
@@ -219,6 +323,7 @@ async function go(page: string, arg?: any) {
     const est = await call<Row[]>("estimates");
     latest = {};
     est.forEach((r) => (latest[r.metric] = r));
+    histEst = est;
     await (VIEWS[page] ?? VIEWS.overview)(main, est, arg);
   } catch (e) {
     main.innerHTML = `<div class="empty">Could not load data: ${e}</div>`;
@@ -226,10 +331,12 @@ async function go(page: string, arg?: any) {
   $("#sync-btn")?.addEventListener("click", runSync);
   translateDom(main);
   bindInfo(main);
+  bindHistory(main);
 }
 
 function kpi(label: string, value: string, unit: string, meta: string, id?: string, accent = false, delta?: string) {
-  return `<div class="card kpi ${accent ? "accent" : ""}"><div class="label">${label}${id ? info(id) : ""}</div>
+  const hk = HIST_BY_LABEL[label] ?? (label.startsWith(t("Pace @")) ? "ref_pace" : undefined);
+  return `<div class="card kpi ${accent ? "accent" : ""} ${hk ? "clickable" : ""}" ${hk ? `data-hist="${hk}"` : ""}><div class="label">${label}${id ? info(id) : ""}</div>
     <div class="value">${value}<small>${unit}</small></div><div class="meta">${meta}</div>${delta ? `<div class="delta">${delta}</div>` : ""}</div>`;
 }
 const series = (est: Row[], m: string, f: (v: number) => number | null = (v) => v) =>
@@ -371,8 +478,14 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
     }
   },
 
-  async zones(el) {
+  async zones(el, est) {
     const zones = await call<Row[]>("zones");
+    const zd = await call<Row>("zones_detail");
+    const seg = await call<Row[]>("segments", { days: 60 });
+    const L = (m: string) => latest[m]?.value;
+    const cs = L("cs_mps");
+    const FR = [0, 0.75, 0.85, 0.93, 1.02];
+    const NAMES = zones.map((z) => z.zone);
     const DESC = [
       "Recovery jogs, warm-ups. Restores without adding fatigue.",
       "The bulk of your volume. Builds mitochondria and fat oxidation.",
@@ -380,6 +493,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
       "Threshold: tempo, cruise intervals. Raises CS directly.",
       "Above CS: VO2max intervals and race surges. Spends D′.",
     ];
+    const DOMAIN = ["moderate", "moderate", "heavy", "heavy → CS", "severe"];
     el.innerHTML = `${header("Zones", "Anchored to your critical speed and mapped to your own HR-pace relation, not % of max HR")}
       <div class="card"><h3>Personal zones ${info("zones")}</h3>
         ${zones.length ? `<div class="ladder">${zones.slice().reverse().map((z, ri) => {
@@ -389,10 +503,116 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
             <div class="name">${z.zone}</div><div class="desc">${DESC[i]}</div><div class="pace">${z.pace_slow || "…"} → ${z.pace_fast || "…"} /km</div><div class="hr">${hr}</div></div>`;
         }).join("")}</div>` : `<div class="empty">Zones appear after the models run.</div>`}
       </div>
-      <div class="grid g-2" style="margin-top:16px">
-        <div class="card"><h3>How these differ from Garmin's</h3><p style="color:var(--text-2);line-height:1.6;font-size:14px;margin:0">Garmin watches usually set zones as % of max HR. Pulse anchors zones to critical speed, the physiological boundary measured from your own maximal efforts, then converts pace to HR with your personal HR-pace relation. For threshold work, that difference can put a session in the wrong domain.</p></div>
-        <div class="card"><h3>Race pacing context</h3><p style="color:var(--text-2);line-height:1.6;font-size:14px;margin:0">As a rule of thumb, 5K is raced above CS (Z5), 10K close to CS (Z4), the half marathon around 93–96% of CS and the marathon around 85–93% (Z3), lower with less durability. Your race predictions on Overview turn this into times.</p></div>
-      </div>`;
+
+      <div class="section-title">${t("Rationale")}</div>
+      <div class="grid g-3">
+        <div class="card step"><div class="n">1</div><h3>${t("Anchor: critical speed")}</h3><p>${t("Your critical speed is measured from your own all-out efforts (3–20 min). It is the boundary between the heavy and severe domains, the most reproducible physiological landmark you can get from training data.")}</p>
+          <div class="chips"><span class="chip">CS <b>${pace(cs)} /km</b></span><span class="chip">LT2 HR <b>${num(L("lt2_hr"))}</b></span></div></div>
+        <div class="card step"><div class="n">2</div><h3>${t("Zones as fractions of CS")}</h3><p>${t("Exercise physiology has three intensity domains: moderate (below LT1), heavy (between LT1 and CS) and severe (above CS). The five zones split them: Z1–Z2 moderate, Z3–Z4 heavy, Z5 severe. Fractions of CS place LT1 around 80–88% of CS, as typical for trained runners.")}</p>
+          <div class="chips">${FR.slice(1).map((f, i) => `<span class="chip">Z${i + 1}/Z${i + 2} <b>${Math.round(f * 100)}%</b></span>`).join("")}</div></div>
+        <div class="card step"><div class="n">3</div><h3>${t("From pace to heart rate")}</h3><p>${t("Each pace boundary is converted to HR with your personal HR–pace relation, fitted on steady segments of the last 60 days (excluding the first 10 minutes and hills). So HR zones follow your physiology, not a % of max HR.")}</p>
+          <div class="chips"><span class="chip">${t("segments")} <b>${seg.length}</b></span><span class="chip">${t("slope")} <b>${num(L("hr_speed_slope"), 1)} bpm per m/s</b></span></div></div>
+      </div>
+
+      <div class="grid g-21" style="margin-top:16px">
+        <div class="card"><h3>${t("Zone map: your HR–pace relation")} ${info("zones")}</h3><div class="chart tall" id="c-zmap"></div>
+          <p class="note">${t("Each dot is a steady segment. Coloured bands are the pace zones; dashed lines are the HR bounds derived from the fit.")}</p></div>
+        <div class="card"><h3>${t("Pulse vs Garmin HR zones")}</h3><div class="chart tall" id="c-zcmp"></div>
+          <p class="note">${zd.garmin[0] ? `${t("Garmin zones from your watch")} (${String(zd.garmin[0].hr_calc_type ?? "").replace(/_/g, " ")}, max ${num(zd.garmin[0].garmin_max_hr)}).` : ""}</p></div>
+      </div>
+
+      <div class="card" style="margin-top:16px"><h3>${t("Where your race paces sit")}</h3><div class="chart" id="c-zrace" style="height:180px"></div></div>
+
+      <div class="section-title">${t("Your training in these zones")}</div>
+      <div class="grid g-21">
+        <div class="card"><h3>${t("Time in zone per week (by pace)")}</h3><div class="chart" id="c-ztime"></div></div>
+        <div class="card"><h3>${t("Intensity distribution, last 4 weeks")}</h3><div class="chart" id="c-zdist"></div>
+          <p class="note" id="z-polar"></p></div>
+      </div>
+      <div class="card" style="margin-top:16px"><h3>${t("Zone boundaries over time")}</h3><div class="chart" id="c-zevo"></div>
+        <p class="note">${t("Zones move with your critical speed: as CS improves, every zone gets faster.")}</p></div>`;
+
+    if (!zones.length || !cs) return;
+    const pk = (mps: number) => 1000 / mps / 60;
+    const fit = zd.hr_fit[0]?.detail ? JSON.parse(zd.hr_fit[0].detail) : null;
+    // zone map
+    const bands = zones.map((z, i) => [{ xAxis: z.speed_lo > 0 ? pk(z.speed_lo) : 9, itemStyle: { color: ZONE_COLORS[i] + "22" }, name: `Z${i + 1}` }, { xAxis: z.speed_hi ? pk(z.speed_hi) : 2.5 }]);
+    const xsP = seg.map((x) => pk(x.gap_mps));
+    chart($("#c-zmap"), {
+      tooltip: { trigger: "item", formatter: (p: any) => p.value ? `${minLabel(p.value[0])} /km · ${Math.round(p.value[1])} bpm` : "" },
+      xAxis: { type: "value", inverse: true, min: Math.min(...xsP, 3.6) - 0.1, max: Math.max(...xsP, 6.0) + 0.2, name: "GAP min/km", nameLocation: "middle", nameGap: 26, axisLabel: { formatter: minLabel } },
+      yAxis: { type: "value", scale: true, name: "HR" },
+      series: [
+        { type: "scatter", symbolSize: 5, data: seg.map((x) => [pk(x.gap_mps), x.hr]), itemStyle: { color: C.text2, opacity: 0.45 },
+          markArea: { silent: true, label: { color: C.text2, position: "insideTop" }, data: bands },
+          markLine: { symbol: "none", silent: true, lineStyle: { type: "dashed", color: C.text3 }, label: { show: false }, data: zones.filter((z) => z.hr_hi).map((z) => ({ yAxis: z.hr_hi })) } },
+        ...(fit ? [{ type: "line", showSymbol: false, data: [Math.max(...xsP, 6.0) + 0.2, Math.min(...xsP, 3.6) - 0.1].map((x) => [x, fit.a + fit.b * (1000 / (x * 60))]), lineStyle: { color: C.cyan, width: 2, shadowBlur: 8, shadowColor: C.cyan } }] : []),
+      ],
+    });
+    // Pulse vs Garmin HR bounds
+    const gb: number[] = zd.garmin[0]?.hr_zone_bounds ? JSON.parse(zd.garmin[0].hr_zone_bounds).filter((x: any) => x != null) : [];
+    const pulseB = zones.map((z) => [z.hr_lo ?? 90, z.hr_hi ?? (zd.garmin[0]?.garmin_max_hr ?? 190)]);
+    const garminB = gb.length >= 6 ? [0, 1, 2, 3, 4].map((i) => [gb[i], gb[i + 1]]) : [];
+    const rangeSeries = (data: number[][], name: string, offset: number) => ({
+      type: "custom", name, data: data.map((r, i) => [i, r[0], r[1]]),
+      renderItem: (_p: any, api: any) => {
+        const a0 = api.coord([api.value(1), api.value(0)]), a1 = api.coord([api.value(2), api.value(0)]);
+        const h = api.size([0, 1])[1] * 0.3;
+        return { type: "rect", shape: { x: a0[0], y: a0[1] - h / 2 + offset * h * 1.1, width: a1[0] - a0[0], height: h, r: 4 },
+          style: { fill: offset < 0 ? ZONE_COLORS[api.value(0)] : "transparent", stroke: offset < 0 ? undefined : C.amber, lineWidth: 1.5 } };
+      },
+      label: { show: true },
+    });
+    chart($("#c-zcmp"), {
+      tooltip: { trigger: "item", formatter: (p: any) => `${p.seriesName} Z${p.value[0] + 1}: ${Math.round(p.value[1])}–${Math.round(p.value[2])} bpm` },
+      legend: { top: 0, right: 0, data: ["Pulse", "Garmin"] }, grid: { top: 30, left: 40, right: 16 },
+      xAxis: { type: "value", min: 90, max: Math.max(195, ...(gb.length ? gb : [0])) },
+      yAxis: { type: "category", data: zones.map((_z, i) => `Z${i + 1}`), inverse: true },
+      series: [rangeSeries(pulseB, "Pulse", -0.5), ...(garminB.length ? [rangeSeries(garminB, "Garmin", 0.5)] : [])],
+    });
+    // race paces on the zone axis
+    const marks: [string, number | undefined, string][] = [
+      ["5K", latest.pred_5k_s ? 5000 / latest.pred_5k_s.value : undefined, C.coral], ["10K", latest.pred_10k_s ? 10000 / latest.pred_10k_s.value : undefined, C.amber],
+      [t("Half"), latest.pred_half_s ? 21097.5 / latest.pred_half_s.value : undefined, C.green], [t("Marathon"), latest.pred_marathon_s ? 42195 / latest.pred_marathon_s.value : undefined, C.cyan],
+      ["CS", cs, C.violet], [`${num(L("ref_hr"))} bpm`, L("speed_at_ref_hr"), C.text2],
+    ];
+    chart($("#c-zrace"), {
+      grid: { left: 20, right: 20, top: 40, bottom: 30 },
+      xAxis: { type: "value", inverse: true, min: 3.3, max: 6.2, axisLabel: { formatter: minLabel } }, yAxis: { type: "value", show: false, min: 0, max: 1 },
+      series: [{ type: "line", data: [], markArea: { silent: true, label: { color: C.text2, position: "insideTop" },
+          data: zones.map((z, i) => [{ xAxis: z.speed_lo > 0 ? Math.min(pk(z.speed_lo), 6.2) : 6.2, name: `Z${i + 1}`, itemStyle: { color: ZONE_COLORS[i] + "33" } }, { xAxis: z.speed_hi ? Math.max(pk(z.speed_hi), 3.3) : 3.3 }]) } },
+        { type: "scatter", symbol: "diamond", symbolSize: 14, data: marks.filter((m) => m[1]).map((m, i) => ({ value: [pk(m[1]!), 0.12 + (i % 3) * 0.24], name: m[0], itemStyle: { color: m[2], shadowBlur: 10, shadowColor: m[2] } })),
+          label: { show: true, position: "top", color: C.text, formatter: (p: any) => `${p.name} ${minLabel(p.value[0])}` } }],
+    });
+    // time in zone per week
+    const zt: Row[] = zd.zone_time;
+    const weeks = Array.from(new Set(zt.map((x) => x.week))).sort().slice(-12);
+    chart($("#c-ztime"), {
+      tooltip: { trigger: "axis", valueFormatter: (v: number) => `${Math.round(v)} min` }, legend: { top: 0, right: 0 }, grid: { top: 36 },
+      xAxis: { type: "category", data: weeks.map((w) => w.slice(5)) }, yAxis: { type: "value", name: "min" },
+      series: NAMES.map((n, i) => ({ name: `Z${i + 1}`, type: "bar", stack: "z", barMaxWidth: 22, itemStyle: { color: ZONE_COLORS[i] },
+        data: weeks.map((w) => (zt.find((x) => x.week === w && x.zone === n)?.by_pace_s ?? 0) / 60) })),
+    });
+    const last4 = weeks.slice(-4);
+    const tot = (key: string) => NAMES.map((n) => zt.filter((x) => last4.includes(x.week) && x.zone === n).reduce((a2, x) => a2 + (x[key] ?? 0), 0));
+    const byP = tot("by_pace_s"), byH = tot("by_hr_s");
+    const pct = (arr: number[]) => { const s2 = arr.reduce((a2, b2) => a2 + b2, 0) || 1; return arr.map((x) => (x / s2) * 100); };
+    const pP = pct(byP), pH = pct(byH);
+    chart($("#c-zdist"), {
+      tooltip: { trigger: "axis", valueFormatter: (v: number) => `${v.toFixed(0)}%` }, legend: { top: 0, right: 0 }, grid: { top: 36, left: 70 },
+      xAxis: { type: "value", max: 100, axisLabel: { formatter: "{value}%" } }, yAxis: { type: "category", data: [t("by pace"), t("by HR")] },
+      series: NAMES.map((_n, i) => ({ name: `Z${i + 1}`, type: "bar", stack: "d", barWidth: "45%", itemStyle: { color: ZONE_COLORS[i] }, data: [pP[i], pH[i]] })),
+    });
+    const easy = pP[0] + pP[1], mid = pP[2] + pP[3], hard = pP[4];
+    $("#z-polar")!.textContent = `${t("By pace")}: ${easy.toFixed(0)}% ${t("easy")} (Z1–Z2) · ${mid.toFixed(0)}% ${t("heavy")} (Z3–Z4) · ${hard.toFixed(0)}% ${t("severe")} (Z5). ${t("A typical endurance distribution is ~75–80% easy.")}`;
+    // boundaries over time
+    const csS = est.filter((e) => e.metric === "cs_mps");
+    chart($("#c-zevo"), {
+      tooltip: { trigger: "axis", valueFormatter: (v: number) => minLabel(v) + " /km" }, legend: { top: 0, right: 0 }, grid: { top: 36, left: 56 },
+      xAxis: { type: "time" }, yAxis: { type: "value", inverse: true, scale: true, axisLabel: { formatter: minLabel } },
+      series: FR.slice(1).map((f, i) => glowLine(`Z${i + 1}/Z${i + 2}`, csS.map((e) => [e.date, pk(e.value * f)]), ZONE_COLORS[i + 1], false, { lineStyle: { width: 1.5, color: ZONE_COLORS[i + 1] } })),
+    });
+    void DOMAIN;
   },
 
   async activities(el) {
@@ -977,7 +1197,7 @@ async function readinessCard(date: string): Promise<string> {
     : legs ? t("Your body recovered well overnight, but recent load is still in your legs: keep today easy.")
     : t("Recovered and not carrying excess load: train as planned.");
   const tsbLabel = (x: number) => (x > 15 ? t("Fresh") : x > 5 ? t("Ready to race") : x > -10 ? t("Neutral") : x > -30 ? t("Productive fatigue") : t("High fatigue"));
-  return `<div class="card ready" style="margin-top:12px">
+  return `<div class="card ready clickable" data-hist="recovery" style="margin-top:12px">
     <div class="ring" style="--p:${r.readiness};--c:${col}"><div><b>${Math.round(r.readiness)}</b><span>${t("recovery")}</span></div></div>
     <div class="ready-body"><h3 style="margin:0 0 6px">${t("Overnight recovery")} ${info("readiness")}</h3>
       <div class="comps" style="grid-template-columns:repeat(3,1fr)">${comp("HRV", r.r_hrv)}${comp("Resting HR", r.r_rhr)}${comp("Sleep", r.r_sleep)}</div>

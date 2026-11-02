@@ -209,3 +209,19 @@ tr.click:hover td { background: rgba(56, 232, 255, 0.05); }
 .plan > div { padding: 12px 14px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
 .plan span { font-size: 11px; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.08em; }
 .plan b { font-size: 20px; font-family: var(--mono); font-weight: 500; }
+
+.clickable { cursor: pointer; transition: border-color 0.15s, transform 0.15s; }
+.clickable:hover { border-color: var(--line-hi); transform: translateY(-1px); }
+.clickable .label::after { content: "↗"; color: var(--text-3); font-size: 11px; margin-left: auto; padding-left: 6px; opacity: 0; transition: opacity 0.15s; }
+.clickable:hover .label::after { opacity: 1; }
+.modal.wide { width: 900px; }
+.hist-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; }
+.hist-now { font-size: 30px; font-weight: 600; color: var(--cyan); text-align: right; font-family: var(--mono); }
+.hist-now span { display: block; font-size: 11px; color: var(--text-3); }
+.ranges { display: flex; gap: 4px; margin: 14px 0 6px; }
+.ranges span { font-family: var(--mono); font-size: 12px; padding: 4px 10px; border-radius: 7px; cursor: pointer; color: var(--text-3); border: 1px solid var(--line); }
+.ranges span.on { color: var(--cyan); border-color: var(--line-hi); background: rgba(56, 232, 255, 0.1); }
+
+.card.step { padding-top: 22px; }
+.card.step .n { position: absolute; top: 14px; right: 18px; font-family: var(--mono); font-size: 28px; color: rgba(56, 232, 255, 0.25); font-weight: 700; }
+.card.step p { color: var(--text-2); font-size: 13.5px; line-height: 1.6; margin: 0 0 12px; }

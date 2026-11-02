@@ -154,6 +154,24 @@ const IT: Record<string, string> = {
   "km at pace": "km a ritmo", "from km": "dal km", "Avg HR": "FC media", "HR first → last lap": "FC primo → ultimo giro", "No laps at this pace recently.": "Nessun giro a questo ritmo di recente.",
   "How these differ": "Differenze",
   "The curve shows all your best efforts; the dots are only those run at near-maximal heart rate, which the model accepts as all-out.": "La curva mostra tutti i tuoi migliori sforzi; i punti sono solo quelli corsi a frequenza quasi massimale, che il modello considera a tutta.",
+  // zones page
+  Rationale: "Razionale", "Anchor: critical speed": "Ancora: velocità critica", "Zones as fractions of CS": "Zone come frazioni della CS", "From pace to heart rate": "Dal passo alla frequenza cardiaca",
+  "Your critical speed is measured from your own all-out efforts (3–20 min). It is the boundary between the heavy and severe domains, the most reproducible physiological landmark you can get from training data.":
+    "La tua velocità critica è misurata dai tuoi sforzi a tutta (3–20 min). È il confine tra il dominio pesante e quello severo, il riferimento fisiologico più riproducibile che si possa ricavare dai dati di allenamento.",
+  "Exercise physiology has three intensity domains: moderate (below LT1), heavy (between LT1 and CS) and severe (above CS). The five zones split them: Z1–Z2 moderate, Z3–Z4 heavy, Z5 severe. Fractions of CS place LT1 around 80–88% of CS, as typical for trained runners.":
+    "La fisiologia dell'esercizio distingue tre domini di intensità: moderato (sotto LT1), pesante (tra LT1 e CS) e severo (sopra CS). Le cinque zone li suddividono: Z1–Z2 moderato, Z3–Z4 pesante, Z5 severo. Le frazioni della CS collocano la LT1 intorno all'80–88% della CS, come tipico nei runner allenati.",
+  "Each pace boundary is converted to HR with your personal HR–pace relation, fitted on steady segments of the last 60 days (excluding the first 10 minutes and hills). So HR zones follow your physiology, not a % of max HR.":
+    "Ogni limite di passo viene convertito in FC con la tua relazione FC–passo personale, calcolata sui segmenti costanti degli ultimi 60 giorni (esclusi i primi 10 minuti e le salite). Così le zone di FC seguono la tua fisiologia, non una % della FC max.",
+  segments: "segmenti", slope: "pendenza", "Zone map: your HR–pace relation": "Mappa delle zone: la tua relazione FC–passo",
+  "Each dot is a steady segment. Coloured bands are the pace zones; dashed lines are the HR bounds derived from the fit.": "Ogni punto è un segmento costante. Le bande colorate sono le zone di passo; le linee tratteggiate sono i limiti di FC ricavati dalla relazione.",
+  "Pulse vs Garmin HR zones": "Zone FC: Pulse vs Garmin", "Garmin zones from your watch": "Zone Garmin dal tuo orologio", "Where your race paces sit": "Dove cadono i tuoi passi gara",
+  Half: "Mezza", "Your training in these zones": "Il tuo allenamento in queste zone", "Time in zone per week (by pace)": "Tempo per zona a settimana (per passo)",
+  "Intensity distribution, last 4 weeks": "Distribuzione dell'intensità, ultime 4 settimane", "by pace": "per passo", "by HR": "per FC", "By pace": "Per passo",
+  easy: "facile", heavy: "pesante", severe: "severo", "A typical endurance distribution is ~75–80% easy.": "Una distribuzione tipica per la resistenza è ~75–80% facile.",
+  "Zone boundaries over time": "Limiti delle zone nel tempo", "Zones move with your critical speed: as CS improves, every zone gets faster.": "Le zone si muovono con la tua velocità critica: quando la CS migliora, ogni zona diventa più veloce.",
+  // history panel
+  min: "min", max: "max", "change in period": "variazione nel periodo", "How it is computed": "Come si calcola", "Open page": "Apri pagina", All: "Tutto",
+  "Pace at your reference heart rate": "Passo alla tua FC di riferimento",
   // drawer
   "Your current value": "Il tuo valore attuale", "What it represents": "Cosa rappresenta", "How Pulse computes it": "Come lo calcola Pulse",
   Formula: "Formula", Confidence: "Affidabilità", "Versus Garmin": "Rispetto a Garmin", References: "Bibliografia",

@@ -363,6 +363,34 @@ fn predictions() -> Result<Value, String> {
 }
 
 #[tauri::command]
+fn zones_detail() -> Result<Value, String> {
+    Ok(json!({
+        "zone_time": rows("SELECT * FROM zone_time ORDER BY week", &[])?,
+        "garmin": rows("SELECT m.hr_zone_bounds, m.garmin_max_hr, m.garmin_lthr, m.hr_calc_type, a.date FROM fit_meta m JOIN activities a USING(activity_id)
+                        WHERE m.hr_zone_bounds IS NOT NULL ORDER BY a.date DESC LIMIT 1", &[])?,
+        "hr_fit": rows("SELECT detail FROM estimates WHERE metric = 'hr_speed_slope' ORDER BY date DESC LIMIT 1", &[])?,
+    }))
+}
+
+/// Full history of one column from a whitelisted table (for the click-to-history panel).
+#[tauri::command]
+fn history(table: String, col: String) -> Result<Value, String> {
+    let t = match table.as_str() {
+        "daily" | "body_daily" | "load_daily" => table.clone(),
+        _ => return Err("table not allowed".into()),
+    };
+    let con = db()?;
+    let ok = con.prepare(&format!("PRAGMA table_info({t})")).and_then(|mut st| {
+        let names: Vec<String> = st.query_map([], |r| r.get::<_, String>(1))?.filter_map(Result::ok).collect();
+        Ok(names.contains(&col))
+    }).map_err(|e| e.to_string())?;
+    if !ok {
+        return Err("unknown column".into());
+    }
+    rows(&format!("SELECT date, {col} AS value FROM {t} WHERE {col} IS NOT NULL ORDER BY date"), &[])
+}
+
+#[tauri::command]
 fn days_with_detail() -> Result<Value, String> {
     let dir = profile_dir().join("raw/daily");
     let Ok(rd) = std::fs::read_dir(dir) else { return Ok(json!([])) };
@@ -426,7 +454,7 @@ async fn run_sync(app: AppHandle) -> Result<i32, String> {
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            overview, estimates, zones, mean_max, segments, run_features, dfa, activities, activity, daily, day, days_with_detail, run_sync, profiles, set_profile, add_profile, load, body, predictions
+            overview, estimates, zones, mean_max, segments, run_features, dfa, activities, activity, daily, day, days_with_detail, run_sync, profiles, set_profile, add_profile, load, body, predictions, zones_detail, history
         ])
         .run(tauri::generate_context!())
         .expect("error while running Pulse");
@@ -460,6 +488,11 @@ pub fn serve(port: u16) {
             "load" => load(),
             "body" => body(),
             "predictions" => predictions(),
+            "zones_detail" => zones_detail(),
+            "history" => {
+                let get = |k: &str| query.split('&').filter_map(|kv| kv.split_once('=')).find(|(a, _)| *a == k).map(|(_, v)| v.to_string()).unwrap_or_default();
+                history(get("table"), get("col"))
+            }
             other => Err(format!("unknown command {other}")),
         };
         let cors = tiny_http::Header::from_bytes("Access-Control-Allow-Origin", "*").unwrap();

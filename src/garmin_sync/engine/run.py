@@ -16,7 +16,7 @@ from . import models as M
 
 log = logging.getLogger("garmin_sync")
 
-FEATURE_VERSION = 2
+FEATURE_VERSION = 3
 def reference_hr(rf: pd.DataFrame) -> float | None:
     """Personal reference HR for the efficiency trend: the median average HR of the athlete's
     steady runs (> 30 min) over their whole history, rounded to 5 bpm. Fixed across the history
@@ -52,6 +52,13 @@ CREATE TABLE IF NOT EXISTS dfa_windows (
   activity_id INTEGER, date TEXT, t_mid_s REAL, alpha1 REAL, artifacts REAL, hr REAL, gap_mps REAL,
   PRIMARY KEY (activity_id, t_mid_s)
 );
+CREATE TABLE IF NOT EXISTS run_hist (
+  activity_id INTEGER, date TEXT, kind TEXT, bin INTEGER, seconds REAL,
+  PRIMARY KEY (activity_id, kind, bin)
+);
+CREATE TABLE IF NOT EXISTS zone_time (
+  week TEXT, zone TEXT, by_pace_s REAL, by_hr_s REAL, PRIMARY KEY (week, zone)
+);
 CREATE TABLE IF NOT EXISTS zones_current (
   zone TEXT PRIMARY KEY, speed_lo REAL, speed_hi REAL, pace_slow TEXT, pace_fast TEXT, hr_lo REAL, hr_hi REAL
 );
@@ -73,6 +80,13 @@ def compute_features(con: sqlite3.Connection, force: bool = False) -> int:
         s = F.prepare(s)
         moving = s[s["gap_mps"] > 1.5]
         dec = F.decoupling(s) or {}
+        # time histograms: GAP in 0.05 m/s bins, HR in 1 bpm bins (any zone model can be applied later)
+        con.execute("DELETE FROM run_hist WHERE activity_id=?", (r.activity_id,))
+        gh = (moving["gap_mps"].clip(upper=9) / 0.05).astype(int).value_counts()
+        hh = moving["hr"].dropna().round().astype(int).value_counts()
+        con.executemany("INSERT INTO run_hist VALUES (?,?,?,?,?)",
+                        [(r.activity_id, r.date, "gap", int(b), float(n)) for b, n in gh.items()] +
+                        [(r.activity_id, r.date, "hr", int(b), float(n)) for b, n in hh.items()])
         con.execute("DELETE FROM run_mean_max WHERE activity_id=?", (r.activity_id,))
         con.execute("DELETE FROM run_segments WHERE activity_id=?", (r.activity_id,))
         con.execute("INSERT OR REPLACE INTO run_features VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
@@ -238,8 +252,32 @@ def compute_estimates(con: sqlite3.Connection, step_days: int = 7) -> int:
             con.execute("INSERT INTO zones_current VALUES (?,?,?,?,?,?,?)", (
                 z["zone"], z["speed_lo"], z["speed_hi"], M.pace_str(z["speed_lo"]) if z["speed_lo"] else "",
                 M.pace_str(z["speed_hi"]) if z["speed_hi"] else "", z.get("hr_lo"), z.get("hr_hi")))
+    zone_time(con)
     con.commit()
     return len(rows)
+
+
+def zone_time(con: sqlite3.Connection, weeks: int = 26) -> None:
+    """Seconds per Pulse zone per week (Mon-start), by GAP pace and by HR, using current zones."""
+    z = pd.read_sql("SELECT * FROM zones_current", con)
+    con.execute("DELETE FROM zone_time")
+    if z.empty:
+        return
+    h = pd.read_sql("SELECT date, kind, bin, seconds FROM run_hist WHERE date > date('now', ?)", con, params=(f"-{weeks * 7} day",))
+    if h.empty:
+        return
+    h["week"] = (pd.to_datetime(h["date"]) - pd.to_timedelta(pd.to_datetime(h["date"]).dt.weekday, unit="D")).dt.strftime("%Y-%m-%d")
+    out = {}
+    for kind, col_lo, col_hi, scale in (("gap", "speed_lo", "speed_hi", 0.05), ("hr", "hr_lo", "hr_hi", 1.0)):
+        sub = h[h["kind"] == kind]
+        val = sub["bin"] * scale + (scale / 2 if kind == "gap" else 0)
+        for zr in z.itertuples():
+            lo = getattr(zr, col_lo)
+            hi = getattr(zr, col_hi)
+            m = (val >= (lo if lo is not None and not pd.isna(lo) else -1e9)) & (val < (hi if hi is not None and not pd.isna(hi) else 1e9))
+            for wk, sec in sub[m].groupby("week")["seconds"].sum().items():
+                out.setdefault((wk, zr.zone), [0.0, 0.0])[0 if kind == "gap" else 1] += float(sec)
+    con.executemany("INSERT INTO zone_time VALUES (?,?,?,?)", [(k[0], k[1], v[0], v[1]) for k, v in out.items()])
 
 
 def observed_max_hr(con: sqlite3.Connection) -> float | None:
