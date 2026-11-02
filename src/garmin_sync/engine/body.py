@@ -1,0 +1,119 @@
+"""Phase 3: body monitor against personal baselines.
+
+- HRV: ln(overnight HRV). 7-day rolling mean compared with the 60-day mean and SD (Plews /
+  Kiviniemi approach); the normal band is the 60-day mean +/- 0.5 SD. z = (ln7 - mean60) / sd60.
+- Resting HR: same baseline method; z > 0 means higher than usual.
+- Sleep: personal need = 60-day median nightly sleep (floor 7 h); debt = 7-night sum of shortfalls.
+- Pulse readiness (0-100): 60 + 12 z_hrv(last night vs 60 d) - 10 z_rhr + 8 z_sleep(last night)
+  - fatigue penalty when form (TSB) is below -15, clipped to 0-100. Every component is stored.
+- Flags: HRV below band for 3+ days; HRV low AND RHR high together (possible illness or
+  overreach); sleep debt > 5 h; ACWR > 1.5 (load spike).
+- Load -> recovery lag: correlation of daily load with the HRV z-score 1-3 days later.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+
+import numpy as np
+import pandas as pd
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS body_daily (
+  date TEXT PRIMARY KEY,
+  hrv REAL, hrv_ln7 REAL, hrv_base REAL, hrv_band_lo REAL, hrv_band_hi REAL, hrv_z REAL, hrv_night_z REAL,
+  rhr REAL, rhr_base REAL, rhr_z REAL,
+  sleep_h REAL, sleep_need_h REAL, sleep_debt_h REAL, sleep_z REAL,
+  tsb REAL, readiness REAL, r_hrv REAL, r_rhr REAL, r_sleep REAL, r_load REAL,
+  flags TEXT
+);
+CREATE TABLE IF NOT EXISTS body_stats (
+  key TEXT PRIMARY KEY, value REAL, detail TEXT
+);
+"""
+
+
+def _z(x: pd.Series, mean: pd.Series, sd: pd.Series) -> pd.Series:
+    return (x - mean) / sd.where(sd > 1e-6)
+
+
+def compute(con: sqlite3.Connection) -> int:
+    con.executescript(SCHEMA)
+    d = pd.read_sql("SELECT date, hrv_last_night, resting_hr, sleep_s FROM daily ORDER BY date", con)
+    if d.empty:
+        return 0
+    try:
+        ld = pd.read_sql("SELECT date, load, tsb, acwr FROM load_daily", con)
+    except Exception:
+        ld = pd.DataFrame(columns=["date", "load", "tsb", "acwr"])
+    d = d.merge(ld, on="date", how="left").set_index(pd.to_datetime(d["date"]))
+    d = d.asfreq("D")
+    d["date"] = d.index.strftime("%Y-%m-%d")
+
+    lnh = np.log(d["hrv_last_night"].where(d["hrv_last_night"] > 0))
+    ln7 = lnh.rolling(7, min_periods=4).mean()
+    base = lnh.rolling(60, min_periods=21).mean().shift(1)
+    sd = lnh.rolling(60, min_periods=21).std().shift(1)
+    hrv_z = _z(ln7, base, sd)
+    hrv_night_z = _z(lnh, base, sd)
+
+    rhr = d["resting_hr"]
+    rbase = rhr.rolling(60, min_periods=21).mean().shift(1)
+    rsd = rhr.rolling(60, min_periods=21).std().shift(1)
+    rhr_z = _z(rhr.rolling(3, min_periods=2).mean(), rbase, rsd)
+
+    sh = d["sleep_s"] / 3600
+    need = sh.rolling(60, min_periods=14).median().shift(1).clip(lower=7.0)
+    debt = (need - sh).clip(lower=0).rolling(7, min_periods=3).sum()
+    s_z = _z(sh, sh.rolling(60, min_periods=21).mean().shift(1), sh.rolling(60, min_periods=21).std().shift(1))
+
+    tsb = d["tsb"]
+    r_hrv = 12 * hrv_night_z.clip(-2.5, 2.5)
+    r_rhr = -10 * rhr_z.clip(-2.5, 2.5)
+    r_sleep = 8 * s_z.clip(-2.5, 2.5)
+    r_load = -(((-15 - tsb).clip(lower=0)) * 0.6).clip(upper=20)
+    readiness = (60 + r_hrv.fillna(0) + r_rhr.fillna(0) + r_sleep.fillna(0) + r_load.fillna(0)).clip(0, 100)
+    readiness = readiness.where(hrv_night_z.notna() | rhr_z.notna())
+
+    band_lo = np.exp(base - 0.5 * sd)
+    band_hi = np.exp(base + 0.5 * sd)
+    below = (hrv_z < -0.5).astype(int)
+    below3 = below.rolling(3).sum() >= 3
+
+    rows = []
+    for i, dt in enumerate(d.index):
+        f = []
+        if below3.iloc[i]:
+            f.append("hrv_suppressed")
+        if (hrv_z.iloc[i] or 0) < -1 and (rhr_z.iloc[i] or 0) > 1:
+            f.append("illness_or_overreach")
+        if (debt.iloc[i] or 0) > 5:
+            f.append("sleep_debt")
+        if (d["acwr"].iloc[i] or 0) > 1.5:
+            f.append("load_spike")
+        vals = [d["hrv_last_night"].iloc[i], np.exp(ln7.iloc[i]), np.exp(base.iloc[i]), band_lo.iloc[i], band_hi.iloc[i],
+                hrv_z.iloc[i], hrv_night_z.iloc[i], rhr.iloc[i], rbase.iloc[i], rhr_z.iloc[i], sh.iloc[i], need.iloc[i],
+                debt.iloc[i], s_z.iloc[i], tsb.iloc[i], readiness.iloc[i], r_hrv.iloc[i], r_rhr.iloc[i], r_sleep.iloc[i], r_load.iloc[i]]
+        rows.append((d["date"].iloc[i], *[None if v is None or pd.isna(v) else float(v) for v in vals], json.dumps(f)))
+    con.execute("DELETE FROM body_daily")
+    con.executemany("INSERT INTO body_daily VALUES (" + ",".join("?" * 22) + ")", rows)
+
+    # Load -> recovery: how strongly a day's load predicts lower HRV 1-3 days later
+    con.execute("DELETE FROM body_stats")
+    L = d["load"].fillna(0)
+    best = None
+    for lag in (1, 2, 3):
+        pair = pd.concat([L, hrv_night_z.shift(-lag)], axis=1).dropna()
+        pair = pair[pair.iloc[:, 0] > 0]
+        if len(pair) >= 30:
+            r = float(pair.corr().iloc[0, 1])
+            slope = float(np.polyfit(pair.iloc[:, 0], pair.iloc[:, 1], 1)[0]) * 100
+            con.execute("INSERT INTO body_stats VALUES (?,?,?)", (f"load_hrv_corr_lag{lag}", r, json.dumps({"n": len(pair), "z_per_100": slope})))
+            if best is None or r < best[1]:
+                best = (lag, r, slope, len(pair))
+    if best:
+        con.execute("INSERT INTO body_stats VALUES (?,?,?)", ("recovery_lag_days", best[0],
+                    json.dumps({"corr": best[1], "z_per_100_load": best[2], "n": best[3]})))
+    con.commit()
+    return len(rows)

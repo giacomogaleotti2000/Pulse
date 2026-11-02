@@ -16,14 +16,15 @@ from . import models as M
 
 log = logging.getLogger("garmin_sync")
 
-FEATURE_VERSION = 1
+FEATURE_VERSION = 2
 FIXED_HR = 145  # pace at this HR is tracked as an efficiency trend
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS run_features (
   activity_id INTEGER PRIMARY KEY, date TEXT, version INTEGER,
   dur_s REAL, gap_mps REAL, gap_cv REAL, ef REAL, avg_hr REAL, grade_abs REAL,
-  decoupling_pct REAL, hr_drift_pct REAL, dec_hr REAL, dec_gap REAL, dec_dur_s REAL
+  decoupling_pct REAL, hr_drift_pct REAL, dec_hr REAL, dec_gap REAL, dec_dur_s REAL,
+  gap_sq_sum REAL, drift_onset_km REAL, distance_km REAL
 );
 CREATE TABLE IF NOT EXISTS run_mean_max (
   activity_id INTEGER, date TEXT, duration_s INTEGER, gap_mps REAL, speed_mps REAL, hr REAL, power_w REAL,
@@ -69,13 +70,16 @@ def compute_features(con: sqlite3.Connection, force: bool = False) -> int:
         dec = F.decoupling(s) or {}
         con.execute("DELETE FROM run_mean_max WHERE activity_id=?", (r.activity_id,))
         con.execute("DELETE FROM run_segments WHERE activity_id=?", (r.activity_id,))
-        con.execute("INSERT OR REPLACE INTO run_features VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+        con.execute("INSERT OR REPLACE INTO run_features VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
             r.activity_id, r.date, FEATURE_VERSION, float(len(moving)),
             float(moving["gap_mps"].mean()), float(moving["gap_mps"].std() / moving["gap_mps"].mean()) if len(moving) else None,
             float(moving["gap_mps"].mean() / moving["hr"].mean()) if moving["hr"].notna().any() else None,
             float(moving["hr"].mean()) if moving["hr"].notna().any() else None,
             float(moving["grade"].abs().mean()),
             dec.get("decoupling_pct"), dec.get("hr_drift_pct"), dec.get("hr"), dec.get("gap_mps"), dec.get("dur_s"),
+            float((moving["gap_mps"].clip(upper=8) ** 2).sum()),  # for rTSS: sum(GAP^2 * 1 s)
+            F.drift_onset_km(s) if len(moving) >= 4500 and float(moving["gap_mps"].std() / moving["gap_mps"].mean()) < 0.12 else None,
+            float(s["distance_m"].max() / 1000) if s["distance_m"].notna().any() else None,
         ))
         con.executemany("INSERT INTO run_mean_max VALUES (?,?,?,?,?,?,?)",
                         [(r.activity_id, r.date, m["duration_s"], m["gap_mps"], m["speed_mps"], m["hr"], m.get("power_w")) for m in F.mean_max(s)])
@@ -146,6 +150,28 @@ def compute_estimates(con: sqlite3.Connection, step_days: int = 7) -> int:
                 a, b = pa[name], pb[name]
                 _put(rows, ds, f"pred_{name}_s", wa * a["t"] + (1 - wa) * b["t"], min(a["lo"], b["lo"]), max(a["hi"], b["hi"]), None,
                      f"Pulse blend: {wa:.0%} performance (CS/D') + {1 - wa:.0%} physiological (HR) model")
+        from .load import durability_estimates
+
+        du = durability_estimates(rf, d)
+        if du:
+            _put(rows, ds, "dur_decoupling_pct", du["decoupling"], n=du["n"], method="median Pa:HR decoupling, steady runs >= 75 min, 60d")
+            _put(rows, ds, "dur_held_frac", du["held_frac"], n=du["n"], method="share of long runs with no sustained >5% efficiency drop")
+            if du["onset_km"] is not None:
+                _put(rows, ds, "dur_onset_km", du["onset_km"], n=du["n"], method="median km where 10-min efficiency falls >5% below its early value")
+            if du["longest_held_km"] is not None:
+                _put(rows, ds, "dur_longest_held_km", du["longest_held_km"], n=du["n"], method="longest steady run without efficiency drop, 60d")
+        if hrfit and pa and pb:
+            # Pacing guide: expected HR at the predicted race pace, fresh and late (with drift)
+            w90 = rf[(rf["date"] > (d - timedelta(days=90)).isoformat()) & (rf["date"] <= ds) & (rf["dec_dur_s"] >= 5400)]
+            drift = float(w90["hr_drift_pct"].clip(0, 15).median()) if len(w90) >= 2 else 5.0
+            for name, dist in M.RACES.items():
+                r = [x for x in rows if x[1] == f"pred_{name}_s" and x[0] == ds]
+                if r:
+                    v = dist / r[-1][2]
+                    hr0 = M.hr_at(hrfit, v)[0]
+                    late = hr0 * (1 + drift / 100) if name in ("half", "marathon") else hr0 * 1.03
+                    _put(rows, ds, f"pace_{name}_hr_start", hr0, n=hrfit["n"], method="HR expected at predicted race pace (fresh), from HR-speed fit")
+                    _put(rows, ds, f"pace_{name}_hr_late", late, n=hrfit["n"], method=f"HR expected late in the race with your typical drift ({drift:.1f}%)")
         cp = M.critical_speed(mm, d, max_hr, col="power_w")
         if cp:
             _put(rows, ds, "cp_w", cp["cs"], cp["cs_lo"], cp["cs_hi"], cp["n"], "CP 2-param, 90d mean-max power 3-20 min")
@@ -215,10 +241,22 @@ def observed_max_hr(con: sqlite3.Connection) -> float | None:
     return float(v.quantile(0.995)) if len(v) else None
 
 
+def _migrate(con: sqlite3.Connection) -> None:
+    cols = {r[1] for r in con.execute("PRAGMA table_info(run_features)")}
+    for c in ("gap_sq_sum", "drift_onset_km", "distance_km"):
+        if cols and c not in cols:
+            con.execute(f"ALTER TABLE run_features ADD COLUMN {c} REAL")
+
+
 def run(force_features: bool = False) -> dict:
+    from . import body, load
+
     con = sqlite3.connect(DB_PATH)
     con.executescript(SCHEMA)
+    _migrate(con)
     n = compute_features(con, force=force_features)
     e = compute_estimates(con)
+    l = load.compute(con)
+    b = body.compute(con)
     con.close()
-    return {"features_computed": n, "estimates": e}
+    return {"features_computed": n, "estimates": e, "load_days": l, "body_days": b}

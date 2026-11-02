@@ -34,7 +34,13 @@ uv run garmin-sync dashboard  # http://localhost:8501
 | `export` | rewrite `analysis/` |
 | `dashboard` | Streamlit dashboard |
 
-## Layout
+## Profiles (multiple athletes)
+
+`garmin-sync profiles` lists them, `garmin-sync use <slug>` switches, `garmin-sync add-profile "Name"` creates one,
+`--profile <slug>` targets one for any command. In the Pulse app: the athlete menu at the top of the sidebar →
+**Add athlete** (name + their own Garmin Personal API key, stored in the Keychain) → first sync runs automatically.
+
+## Layout (per profile, under data/profiles/<slug>/)
 
 ```
 data/raw/activities/<id>/   list_item, activity, details, splits, hr_zones, weather... (.json) + activity.fit

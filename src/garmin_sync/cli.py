@@ -7,11 +7,11 @@ import sys
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import auth
+import os
 
 
 def cmd_sync(args) -> None:
-    from . import build, export, sync
+    from . import auth, build, export, sync
 
     g = auth.get_client()
     end = date.today()
@@ -64,20 +64,82 @@ def cmd_export(args) -> None:
     print(export.export())
 
 
+def cmd_profiles(args) -> None:
+    from . import paths
+
+    reg = paths.load_registry()
+    for p in reg["profiles"]:
+        print(("* " if p["slug"] == paths.SLUG else "  ") + f"{p['slug']:<20} {p['name']}")
+
+
+def cmd_use(args) -> None:
+    from . import paths
+
+    reg = paths.load_registry()
+    if not any(p["slug"] == args.slug for p in reg["profiles"]):
+        raise SystemExit(f"No profile '{args.slug}'.")
+    reg["active"] = args.slug
+    paths.save_registry(reg)
+    print(f"Active profile: {args.slug}")
+
+
+def cmd_add_profile(args) -> None:
+    from datetime import datetime
+
+    from . import paths
+
+    reg = paths.load_registry()
+    slug = paths.slugify(args.name)
+    if any(p["slug"] == slug for p in reg["profiles"]):
+        raise SystemExit(f"Profile '{slug}' already exists.")
+    reg["profiles"].append({"slug": slug, "name": args.name, "created": datetime.now().isoformat(timespec="seconds")})
+    paths.save_registry(reg)
+    (paths.PROFILES / slug).mkdir(parents=True, exist_ok=True)
+    print(f"Added profile '{slug}'. Next: garmin-sync --profile {slug} set-key")
+
+
+def cmd_check(args) -> None:
+    """Verify the profile's Personal API key works (token exchange + one call). Prints no secret."""
+    from . import auth
+
+    g = auth.get_client()
+    if g.personal is not None:
+        s = g.personal.get_userprofile_settings() or {}
+        print(f"OK: Personal API key works (units: {s.get('measurementSystem', '?')}).")
+    else:
+        print("OK: unofficial login works (no Personal API key).")
+
+
 def cmd_dashboard(args) -> None:
     app = Path(__file__).with_name("dashboard.py")
     subprocess.run([sys.executable, "-m", "streamlit", "run", str(app), "--server.headless", "true", "--server.port", str(args.port)])
 
 
+def _auth():
+    from . import auth
+
+    return auth
+
+
 def main() -> None:
     p = argparse.ArgumentParser(prog="garmin-sync")
     p.add_argument("-v", "--verbose", action="store_true")
+    p.add_argument("--profile", help="athlete profile slug (default: the active one)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("set-key", help="store your Garmin Personal API key in Keychain (official API)").set_defaults(func=lambda a: auth.set_api_key())
-    sub.add_parser("login", help="optional: unofficial login for metrics the Personal API lacks").set_defaults(func=lambda a: auth.interactive_login())
-    sub.add_parser("logout", help="remove API key and tokens from Keychain").set_defaults(func=lambda a: auth.logout())
-    sub.add_parser("status", help="show which credentials are stored (never prints them)").set_defaults(func=lambda a: print(auth.token_status()))
+    sub.add_parser("profiles", help="list profiles").set_defaults(func=cmd_profiles)
+    u = sub.add_parser("use", help="set the active profile")
+    u.add_argument("slug")
+    u.set_defaults(func=cmd_use)
+    ap = sub.add_parser("add-profile", help="create a new athlete profile")
+    ap.add_argument("name")
+    ap.set_defaults(func=cmd_add_profile)
+    sub.add_parser("check", help="verify the profile's credentials work").set_defaults(func=cmd_check)
+
+    sub.add_parser("set-key", help="store your Garmin Personal API key in Keychain (official API)").set_defaults(func=lambda a: _auth().set_api_key())
+    sub.add_parser("login", help="optional: unofficial login for metrics the Personal API lacks").set_defaults(func=lambda a: _auth().interactive_login())
+    sub.add_parser("logout", help="remove this profile's API key and tokens from Keychain").set_defaults(func=lambda a: _auth().logout())
+    sub.add_parser("status", help="show which credentials are stored (never prints them)").set_defaults(func=lambda a: print(_auth().token_status()))
 
     s = sub.add_parser("sync", help="fetch new data from Garmin, rebuild DB and exports")
     s.add_argument("--since", help="start date for daily/range data (YYYY-MM-DD)")
@@ -101,6 +163,9 @@ def main() -> None:
     d.set_defaults(func=cmd_dashboard)
 
     args = p.parse_args()
+    if args.profile:
+        # must be set before garmin_sync.paths is first imported
+        os.environ["GARMIN_SYNC_PROFILE"] = args.profile
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(message)s")
     # Never debug-log the HTTP/auth layers, so no token can reach the terminal.
     for noisy in ("garminconnect", "urllib3", "requests"):

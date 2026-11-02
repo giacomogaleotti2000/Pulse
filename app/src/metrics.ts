@@ -80,7 +80,7 @@ export const DOCS: Record<string, MetricDoc> = {
       "If the crossing lies beyond any run you've done, only a lower bound is reported. If it lands above 90% of CS, it's flagged as measuring durability rather than LT1.",
       "When beat-to-beat data is available, the DFA-α1 method (HRVT1) supersedes this.",
     ],
-    confidence: "Currently low confidence for you: no steady long run up to ~150 bpm decoupled more than 5%, so LT1 ≥ ~150 bpm.",
+    confidence: "Often low confidence: if none of your steady long runs decoupled more than 5%, only a lower bound can be given. The DFA-α1 method (chest strap + HRV logging) gives a direct estimate.",
   },
   hrvt: {
     id: "hrvt",
@@ -109,7 +109,7 @@ export const DOCS: Record<string, MetricDoc> = {
       "When LT1 is identified with confidence (75 to 90% of CS), it replaces the Z2/Z3 boundary.",
     ],
     confidence: "Inherits CS and HR-fit uncertainty. Recomputed after every sync.",
-    garmin: "Garmin uses % of max HR (your watch: 93/111/130/148/167 bpm upper bounds).",
+    garmin: "Garmin zones are usually % of max HR, set on the watch.",
   },
   pace145: {
     id: "pace145",
@@ -195,7 +195,7 @@ export const DOCS: Record<string, MetricDoc> = {
     ],
     formula: "Performance: t ≤ 30′: v = CS + D′/t;  t > 30′: v = CS·(1 − E·ln(t/1800)) + D′/t\nPhysiological: v = (f·HRmax / (1 + drift/2) − a) / b,  from HR = a + b·GAP",
     confidence:
-      "The two models disagree most when CS lacks a recent all-out 15–20 min effort, which is the case for you now: performance says 3:21, physiology says 3:03 for the marathon. A 10K tune-up race would reconcile them and narrow the band.",
+      "The two models disagree most when CS lacks a recent all-out 15–20 min effort. A 10K tune-up race or a hard 20-minute effort reconciles them and narrows the band. The HR guide shows the heart rate expected at the predicted pace, fresh and late in the race.",
     garmin: "Shown next to Garmin's race predictor when available.",
     refs: ["Jones & Vanhatalo 2017, Sports Med", "Smyth & Muniz 2016, MSSE", "Péronnet & Thibault 1989, J Appl Physiol"],
   },
@@ -203,8 +203,57 @@ export const DOCS: Record<string, MetricDoc> = {
     id: "load",
     name: "Training load",
     short: "Weekly training stress.",
-    represents: "Garmin's EPOC-based load per activity, summed per week. Phase 2 adds our own pace-based load (rTSS from CS) and fitness/fatigue/form.",
-    computed: ["Sum of per-activity training load from Garmin."],
-    confidence: "Garmin's load is a black box; ours will be transparent.",
+    represents: "How much training stress you accumulate each week. The Load page shows Pulse's own model; Garmin's EPOC-based load is kept for comparison.",
+    computed: ["See the Load model explanation: rTSS from critical speed for runs, TRIMP calibrated to the same scale for everything else."],
+    confidence: "Transparent and reproducible from your data.",
+  },
+  load_model: {
+    id: "load_model",
+    name: "Load model: fitness, fatigue, form",
+    short: "Pulse's own training-stress model, anchored to your critical speed.",
+    represents:
+      "Fitness (CTL) is your long-term load, fatigue (ATL) the short-term load, and form (TSB) the difference: negative while you build, positive when you're fresh. ACWR compares this week with the last six; monotony and strain flag weeks that are both heavy and too uniform.",
+    computed: [
+      "Runs with FIT streams: rTSS = Σ(GAP²·dt) / CS² / 36, i.e. hours × IF² × 100 with IF = GAP / CS every second, using the critical speed valid on that date. One hour at CS = 100 points.",
+      "Other activities (strength, swims, runs without streams): Banister TRIMP from duration and heart-rate reserve, converted to rTSS units with a factor fitted on your own runs that have both.",
+      "Fitness = 42-day exponentially weighted average of daily load. Fatigue = 7-day. Form = yesterday's fitness − fatigue.",
+      "ACWR = fatigue / fitness. Monotony = 7-day mean / SD of daily load (Foster). Strain = weekly load × monotony.",
+      "Projection: the same equations run 28 days ahead with no training (rest), half your recent daily load (taper), or the same load (maintain).",
+    ],
+    formula: "CTLₜ = CTLₜ₋₁ + (loadₜ − CTLₜ₋₁)/42\nATLₜ = ATLₜ₋₁ + (loadₜ − ATLₜ₋₁)/7\nTSBₜ = CTLₜ₋₁ − ATLₜ₋₁",
+    confidence: "As good as critical speed: if CS is underestimated, run loads are slightly overestimated. Use trends and relative values.",
+    garmin: "Garmin's acute/chronic load uses EPOC from the watch; Pulse's is computed from pace relative to your threshold, so values differ in scale but should move together.",
+    refs: ["Banister 1991", "Coggan (TSS/PMC)", "Foster 1998, MSSE", "Gabbett 2016, BJSM"],
+  },
+  durability: {
+    id: "durability",
+    name: "Durability",
+    short: "How long you keep your efficiency before fatigue sets in.",
+    represents:
+      "The ability to hold your physiological profile late in long efforts. Two runners with the same threshold can race a marathon very differently if one starts drifting at km 20 and the other at km 35.",
+    computed: [
+      "On every steady run of 75+ minutes, efficiency (GAP ÷ HR) is averaged over minutes 10–30 as a baseline.",
+      "A 10-minute rolling efficiency is then followed; the drift point is the first km where it stays more than 5% below baseline for 5 minutes.",
+      "Over the last 60 days: median drift point, share of long runs that never drifted, the longest run without drift, and median Pa:HR decoupling.",
+    ],
+    confidence: "Needs a few steady long runs. Heat, hills and fuelling affect it; compare similar runs.",
+    refs: ["Maunder et al. 2021, Sports Med (durability)"],
+  },
+  readiness: {
+    id: "readiness",
+    name: "Pulse readiness",
+    short: "Today's readiness to train, judged against your own baselines.",
+    represents:
+      "A transparent 0–100 score from last night's HRV, resting heart rate, sleep and current form. Every component is shown, so you can see why it's high or low. Warning flags highlight patterns worth acting on.",
+    computed: [
+      "HRV: ln(overnight HRV). Last night and the 7-day mean are compared with your 60-day mean and SD. The normal band is the 60-day mean ± 0.5 SD.",
+      "Resting HR: 3-day mean versus your 60-day mean and SD.",
+      "Sleep: last night versus your 60-day average; sleep need = your 60-day median (at least 7 h); debt = 7-night sum of shortfalls.",
+      "Score = 60 + 12·z(HRV) − 10·z(RHR) + 8·z(sleep) − a fatigue penalty when form is below −15, clipped to 0–100.",
+      "Flags: HRV below band for 3+ days; HRV low and RHR high together (possible illness or overreaching); sleep debt over 5 h; ACWR over 1.5.",
+    ],
+    formula: "readiness = 60 + 12·z_HRV − 10·z_RHR + 8·z_sleep − 0.6·max(0, −15 − TSB)",
+    confidence: "Needs about 3 weeks of nightly data to build baselines. Weights are a starting point and will be fitted to how your runs actually go.",
+    refs: ["Plews et al. 2013, Sports Med", "Kiviniemi et al. 2007, Eur J Appl Physiol"],
   },
 };

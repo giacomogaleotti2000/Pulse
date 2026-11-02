@@ -59,7 +59,7 @@ export const DOCS_IT: Record<string, Partial<MetricDoc>> = {
       "Se l'incrocio cade oltre qualsiasi corsa fatta, si riporta solo un limite inferiore. Se cade sopra il 90% della CS, viene segnalato come misura di durabilità più che di LT1.",
       "Quando sono disponibili i dati battito-battito, il metodo DFA-α1 (HRVT1) lo sostituisce.",
     ],
-    confidence: "Per te ora bassa affidabilità: nessun lungo costante fino a ~150 bpm ha superato il 5% di decoupling, quindi LT1 ≥ ~150 bpm.",
+    confidence: "Spesso bassa affidabilità: se nessun lungo costante ha superato il 5% di decoupling, si può dare solo un limite inferiore. Il metodo DFA-α1 (fascia cardio + registrazione HRV) dà una stima diretta.",
   },
   hrvt: {
     name: "Soglie HRV (DFA-α1)",
@@ -85,7 +85,7 @@ export const DOCS_IT: Record<string, Partial<MetricDoc>> = {
       "Quando la LT1 è identificata con affidabilità (75–90% della CS), sostituisce il confine Z2/Z3.",
     ],
     confidence: "Eredita l'incertezza della CS e della regressione FC. Ricalcolate dopo ogni sincronizzazione.",
-    garmin: "Garmin usa la % della FC max (sul tuo orologio limiti superiori 93/111/130/148/167 bpm).",
+    garmin: "Le zone Garmin sono di solito in % della FC max, impostate sull'orologio.",
   },
   pace145: {
     name: "Passo a 145 bpm",
@@ -158,14 +158,55 @@ export const DOCS_IT: Record<string, Partial<MetricDoc>> = {
       "La banda copre le bande di entrambi i modelli (banda CS al 95% con E ± 0,012; frazioni di FC gara ± ~1,5% della max).",
     ],
     confidence:
-      "I due modelli divergono di più quando alla CS manca un recente sforzo a tutta di 15–20 min, ed è il tuo caso ora: per la maratona la prestazione dice 3:21, la fisiologia 3:03. Una gara di preparazione sui 10 km li riconcilierebbe e restringerebbe la banda.",
+      "I due modelli divergono di più quando alla CS manca un recente sforzo a tutta di 15–20 min. Una gara di 10 km o uno sforzo duro di 20 minuti li riconcilia e restringe la banda. La guida FC mostra la frequenza attesa al passo previsto, a inizio e a fine gara.",
     garmin: "Mostrate accanto alle previsioni gara Garmin quando disponibili.",
   },
   load: {
     name: "Carico di allenamento",
     short: "Lo stress di allenamento settimanale.",
-    represents: "Il carico Garmin basato su EPOC per attività, sommato per settimana. La Fase 2 aggiunge il nostro carico basato sul passo (rTSS dalla CS) e forma/fatica/condizione.",
-    computed: ["Somma del carico di allenamento Garmin di ogni attività."],
-    confidence: "Il carico Garmin è una scatola nera; il nostro sarà trasparente.",
+    represents: "Quanto stress di allenamento accumuli ogni settimana. La pagina Carico mostra il modello di Pulse; il carico Garmin basato su EPOC resta come confronto.",
+    computed: ["Vedi la spiegazione del modello di carico: rTSS dalla velocità critica per le corse, TRIMP calibrato sulla stessa scala per tutto il resto."],
+    confidence: "Trasparente e riproducibile dai tuoi dati.",
+  },
+  load_model: {
+    name: "Modello di carico: forma, fatica, condizione",
+    short: "Il modello di stress di allenamento di Pulse, ancorato alla tua velocità critica.",
+    represents:
+      "La forma (CTL) è il carico a lungo termine, la fatica (ATL) quello a breve termine e la condizione (TSB) la differenza: negativa mentre costruisci, positiva quando sei fresco. L'ACWR confronta questa settimana con le ultime sei; monotonia e strain segnalano settimane pesanti e troppo uniformi.",
+    computed: [
+      "Corse con flusso FIT: rTSS = Σ(GAP²·dt) / CS² / 36, cioè ore × IF² × 100 con IF = GAP / CS ogni secondo, usando la velocità critica valida in quella data. Un'ora alla CS = 100 punti.",
+      "Altre attività (forza, nuoto, corse senza flusso): TRIMP di Banister da durata e riserva di frequenza cardiaca, convertito in unità rTSS con un fattore calibrato sulle tue corse che hanno entrambi.",
+      "Forma = media esponenziale a 42 giorni del carico giornaliero. Fatica = a 7 giorni. Condizione = forma − fatica del giorno precedente.",
+      "ACWR = fatica / forma. Monotonia = media / deviazione standard del carico a 7 giorni (Foster). Strain = carico settimanale × monotonia.",
+      "Proiezione: le stesse equazioni per i prossimi 28 giorni senza allenamento (riposo), con metà del carico recente (scarico) o con lo stesso carico (mantenimento).",
+    ],
+    confidence: "Buona quanto la velocità critica: se la CS è sottostimata, i carichi delle corse sono leggermente sovrastimati. Guarda tendenze e valori relativi.",
+    garmin: "Il carico acuto/cronico Garmin usa l'EPOC dell'orologio; quello di Pulse si calcola dal passo rispetto alla tua soglia, quindi la scala è diversa ma l'andamento dovrebbe essere simile.",
+  },
+  durability: {
+    name: "Durabilità",
+    short: "Quanto a lungo mantieni l'efficienza prima che arrivi la fatica.",
+    represents:
+      "La capacità di mantenere il tuo profilo fisiologico nella parte finale degli sforzi lunghi. Due runner con la stessa soglia possono correre una maratona in modo molto diverso se uno inizia a derivare al km 20 e l'altro al km 35.",
+    computed: [
+      "In ogni corsa costante di almeno 75 minuti si calcola l'efficienza media (GAP ÷ FC) tra il 10° e il 30° minuto come riferimento.",
+      "Si segue poi l'efficienza su una finestra mobile di 10 minuti; il punto di deriva è il primo km in cui resta più del 5% sotto il riferimento per 5 minuti.",
+      "Sugli ultimi 60 giorni: punto di deriva mediano, quota di lunghi senza deriva, il lungo più lungo senza deriva e decoupling Pa:HR mediano.",
+    ],
+    confidence: "Servono alcuni lunghi costanti. Caldo, salite e rifornimento la influenzano; confronta corse simili.",
+  },
+  readiness: {
+    name: "Prontezza Pulse",
+    short: "La prontezza ad allenarti oggi, rispetto ai tuoi valori di riferimento.",
+    represents:
+      "Un punteggio trasparente da 0 a 100 basato su HRV notturna, frequenza cardiaca a riposo, sonno e condizione attuale. Ogni componente è visibile, così capisci perché è alto o basso. Gli avvisi evidenziano situazioni su cui intervenire.",
+    computed: [
+      "HRV: ln(HRV notturna). L'ultima notte e la media a 7 giorni si confrontano con media e deviazione standard degli ultimi 60 giorni. La banda normale è la media a 60 giorni ± 0,5 deviazioni standard.",
+      "FC a riposo: media a 3 giorni rispetto a media e deviazione standard a 60 giorni.",
+      "Sonno: l'ultima notte rispetto alla tua media a 60 giorni; fabbisogno = mediana a 60 giorni (almeno 7 h); debito = somma delle carenze delle ultime 7 notti.",
+      "Punteggio = 60 + 12·z(HRV) − 10·z(FC riposo) + 8·z(sonno) − una penalità di fatica quando la condizione è sotto −15, limitato tra 0 e 100.",
+      "Avvisi: HRV sotto la banda per 3+ giorni; HRV bassa e FC a riposo alta insieme (possibile malattia o sovraccarico); debito di sonno oltre 5 h; ACWR oltre 1,5.",
+    ],
+    confidence: "Servono circa 3 settimane di dati notturni per costruire i riferimenti. I pesi sono un punto di partenza e verranno calibrati su come vanno davvero le tue corse.",
   },
 };

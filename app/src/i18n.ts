@@ -105,6 +105,35 @@ const IT: Record<string, string> = {
   "Sleeping heart rate": "Frequenza cardiaca nel sonno", Breath: "Respiro",
   Duration: "Durata", Awakenings: "Risvegli", Restlessness: "Irrequietezza", "Deep sleep": "Sonno profondo", "REM sleep": "Sonno REM", "Light sleep": "Sonno leggero",
   Excellent: "Eccellente", Good: "Buono", Fair: "Discreto", Poor: "Scarso", Balanced: "Bilanciato", Unbalanced: "Sbilanciato", Low: "Basso",
+  // profiles
+  "Add athlete": "Aggiungi atleta", "e.g. Marta": "es. Marta", Cancel: "Annulla", "Save and download data": "Salva e scarica i dati",
+  "Garmin Personal API key": "Chiave Garmin Personal API",
+  "Each athlete needs their own Garmin Personal API key, created from their Garmin Connect account. The key is stored only in the macOS Keychain, never on disk.":
+    "Ogni atleta ha bisogno della propria chiave Garmin Personal API, creata dal proprio account Garmin Connect. La chiave viene salvata solo nel Portachiavi di macOS, mai su disco.",
+  "Sign in to Garmin Connect (web) with the athlete's account": "Accedi a Garmin Connect (web) con l'account dell'atleta",
+  "Open the Personal API Key page, choose Create Key, accept the terms and an expiry (1 year is easiest)": "Apri la pagina Personal API Key, scegli Create Key, accetta i termini e una scadenza (1 anno è la più comoda)",
+  "Copy the key (it is shown once) and paste it below": "Copia la chiave (viene mostrata una sola volta) e incollala qui sotto",
+  // load page
+  "Training stress from Pulse's own model: 100 points = one hour at critical speed": "Stress di allenamento dal modello di Pulse: 100 punti = un'ora alla velocità critica",
+  "Load appears after the models run.": "Il carico compare dopo l'esecuzione dei modelli.",
+  "Fitness (CTL)": "Forma (CTL)", "Fatigue (ATL)": "Fatica (ATL)", "Form (TSB)": "Condizione (TSB)", Monotony: "Monotonia", strain: "strain",
+  "42-day average load": "carico medio a 42 giorni", "7-day average load": "carico medio a 7 giorni", "load spike": "picco di carico",
+  "detraining range": "zona di disallenamento", "0.8–1.3 is the sweet spot": "0,8–1,3 è la zona ideale",
+  Fresh: "Fresco", "Ready to race": "Pronto per gareggiare", Neutral: "Neutro", "Productive fatigue": "Fatica produttiva", "High fatigue": "Fatica elevata",
+  "Fitness, fatigue and daily load": "Forma, fatica e carico giornaliero", "Daily load": "Carico giornaliero", "Form projection, next 28 days": "Proiezione della condizione, prossimi 28 giorni",
+  "Rest = no training · Taper = half of your last 4 weeks' daily load · Maintain = same load. Race-day form between +5 and +20 is the usual target.":
+    "Riposo = nessun allenamento · Scarico = metà del carico giornaliero delle ultime 4 settimane · Mantenimento = stesso carico. Per la gara l'obiettivo tipico è una condizione tra +5 e +20.",
+  Rest: "Riposo", Taper: "Scarico", Maintain: "Mantenimento", Durability: "Durabilità", "drift point": "punto di deriva",
+  "long runs without drift": "lunghi senza deriva", "longest without drift": "più lungo senza deriva", "median decoupling": "decoupling mediano",
+  "drift from km": "deriva dal km", "no drift over": "nessuna deriva su", "Recent activities": "Attività recenti", "Pulse load": "Carico Pulse", method: "metodo",
+  "HR guide": "guida FC",
+  // readiness
+  "Pulse readiness": "Prontezza Pulse", readiness: "prontezza", normal: "normale", "sleep debt": "debito di sonno", "sleep need": "fabbisogno di sonno",
+  "No warning signs": "Nessun segnale d'allarme",
+  "HRV below your normal band for 3+ days": "HRV sotto la tua banda normale da 3+ giorni",
+  "HRV low and resting HR high together: possible illness or overreaching": "HRV bassa e FC a riposo alta insieme: possibile malattia o sovraccarico",
+  "Sleep debt above 5 hours this week": "Debito di sonno oltre 5 ore questa settimana",
+  "Acute load spike (ACWR > 1.5)": "Picco di carico acuto (ACWR > 1,5)",
   // drawer
   "Your current value": "Il tuo valore attuale", "What it represents": "Cosa rappresenta", "How Pulse computes it": "Come lo calcola Pulse",
   Formula: "Formula", Confidence: "Affidabilità", "Versus Garmin": "Rispetto a Garmin", References: "Bibliografia",

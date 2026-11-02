@@ -33,18 +33,21 @@ const ICONS: Record<string, string> = {
   thresholds: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   zones: '<rect x="3" y="4" width="18" height="4" rx="1"/><rect x="3" y="10" width="13" height="4" rx="1"/><rect x="3" y="16" width="8" height="4" rx="1"/>',
   activities: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>',
+  load: '<path d="M3 17l5-6 4 3 5-8 4 5"/><path d="M3 21h18"/>',
   body: '<path d="M12 21s-7-4.5-9-9.5C1.5 7 5 3 8.5 4.5 10.5 5.3 12 7 12 7s1.5-1.7 3.5-2.5C19 3 22.5 7 21 11.5 19 16.5 12 21 12 21z"/>',
   lab: '<path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/>',
   methods: '<path d="M4 4h12a4 4 0 0 1 4 4v12H8a4 4 0 0 1-4-4z"/><path d="M8 9h8M8 13h6"/>',
 };
 const PAGES: [string, string][] = [
-  ["overview", "Overview"], ["thresholds", "Thresholds"], ["zones", "Zones"], ["activities", "Activities"],
+  ["overview", "Overview"], ["thresholds", "Thresholds"], ["zones", "Zones"], ["load", "Load"], ["activities", "Activities"],
   ["body", "Body"], ["lab", "Lab"], ["methods", "Methods"],
 ];
 
 document.querySelector("#app")!.innerHTML = `
   <aside class="side">
     <div class="brand"><span class="dot"></span>PULSE</div>
+    <div class="who" id="who"><div class="avatar" id="who-av">·</div><div class="who-name" id="who-name">…</div><span class="chev">▾</span></div>
+    <div class="who-menu" id="who-menu"></div>
     ${PAGES.map(([id, label]) => `<div class="nav" data-page="${id}"><svg viewBox="0 0 24 24">${ICONS[id]}</svg>${label}</div>`).join("")}
     <div class="spacer"></div>
     <div class="lang"><span data-lang="en" class="${getLang() === "en" ? "on" : ""}">EN</span><span data-lang="it" class="${getLang() === "it" ? "on" : ""}">IT</span></div>
@@ -53,13 +56,66 @@ document.querySelector("#app")!.innerHTML = `
   <main class="main" id="main"></main>
   <div class="drawer-bg" id="drawer-bg"></div>
   <aside class="drawer" id="drawer"></aside>
-  <div class="console" id="console"></div>`;
+  <div class="console" id="console"></div>
+  <div class="modal-bg" id="modal-bg"><div class="modal" id="modal"></div></div>`;
 
 document.querySelectorAll<HTMLElement>(".nav").forEach((n) => n.addEventListener("click", () => go(n.dataset.page!)));
 document.querySelectorAll<HTMLElement>("[data-lang]").forEach((b) => b.addEventListener("click", () => { setLang(b.dataset.lang as "en" | "it"); location.reload(); }));
 translateDom(document.querySelector(".side") as HTMLElement);
 $("#drawer-bg")!.addEventListener("click", closeDrawer);
 document.addEventListener("keydown", (e) => e.key === "Escape" && closeDrawer());
+
+// ---------------------------------------------------------------- profiles
+const initials = (n: string) => n.split(/\s+/).map((w) => w[0] ?? "").join("").slice(0, 2).toUpperCase();
+async function renderProfiles() {
+  let reg: Row;
+  try { reg = await call<Row>("profiles"); } catch { return; }
+  const list: Row[] = reg.profiles ?? [];
+  const cur = list.find((p) => p.slug === reg.active) ?? list[0];
+  if (cur) { $("#who-name")!.textContent = cur.name; $("#who-av")!.textContent = initials(cur.name); }
+  $("#who-menu")!.innerHTML = `${list.map((p) => `<div class="who-item ${p.slug === reg.active ? "on" : ""}" data-slug="${p.slug}"><div class="avatar sm">${initials(p.name)}</div>${p.name}${p.has_data ? "" : ` <span class="flag warn">${t("no data yet")}</span>`}</div>`).join("")}
+    ${canSync() ? `<div class="who-item add" id="add-athlete">+ ${t("Add athlete")}</div>` : ""}`;
+  document.querySelectorAll<HTMLElement>(".who-item[data-slug]").forEach((el) => el.addEventListener("click", async () => {
+    await call("set_profile", { slug: el.dataset.slug! });
+    $("#who-menu")!.classList.remove("open");
+    await renderProfiles();
+    go(current === "activity" ? "overview" : current);
+  }));
+  $("#add-athlete")?.addEventListener("click", () => { $("#who-menu")!.classList.remove("open"); openAddAthlete(); });
+}
+$("#who")!.addEventListener("click", () => $("#who-menu")!.classList.toggle("open"));
+
+function openAddAthlete() {
+  $("#modal")!.innerHTML = `
+    <h2>${t("Add athlete")}</h2>
+    <p class="muted">${t("Each athlete needs their own Garmin Personal API key, created from their Garmin Connect account. The key is stored only in the macOS Keychain, never on disk.")}</p>
+    <ol class="muted small">
+      <li>${t("Sign in to Garmin Connect (web) with the athlete's account")}</li>
+      <li>${t("Open the Personal API Key page, choose Create Key, accept the terms and an expiry (1 year is easiest)")}</li>
+      <li>${t("Copy the key (it is shown once) and paste it below")}</li>
+    </ol>
+    <label>${t("Name")}<input id="ath-name" placeholder="${t("e.g. Marta")}" autocomplete="off"></label>
+    <label>${t("Garmin Personal API key")}<input id="ath-key" type="password" autocomplete="off" spellcheck="false"></label>
+    <div class="modal-err" id="ath-err"></div>
+    <div class="modal-actions"><button class="btn ghost" id="ath-cancel">${t("Cancel")}</button><button class="btn" id="ath-save">${t("Save and download data")}</button></div>`;
+  $("#modal-bg")!.classList.add("open");
+  ($("#ath-name") as HTMLInputElement).focus();
+  $("#ath-cancel")!.addEventListener("click", () => $("#modal-bg")!.classList.remove("open"));
+  $("#ath-save")!.addEventListener("click", async () => {
+    const name = ($("#ath-name") as HTMLInputElement).value.trim();
+    const keyEl = $("#ath-key") as HTMLInputElement;
+    try {
+      await call<string>("add_profile", { name, apiKey: keyEl.value });
+      keyEl.value = "";
+      $("#modal-bg")!.classList.remove("open");
+      await renderProfiles();
+      renderProfiles().then(() => go("overview"));
+      runSync();
+    } catch (e) {
+      $("#ath-err")!.textContent = String(e);
+    }
+  });
+}
 
 // ---------------------------------------------------------------- info drawer
 let latest: Record<string, Row> = {};
@@ -210,7 +266,8 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
       <div class="grid g-4">${[["5k", "5K", 5000], ["10k", "10K", 10000], ["half", "Half marathon", 21097.5], ["marathon", "Marathon", 42195]].map(([k, label, dist]) => {
         const r = latest[`pred_${k}_s`], a = latest[`pred_cs_${k}_s`], b = latest[`pred_hr_${k}_s`];
         const g = (ov.garmin_preds as Row[]).find((x) => x.metric === `race_pred_${k}_s`);
-        const meta = r ? `${paceS(r.value / (Number(dist) / 1000))} /km · ${hms(r.lo)}–${hms(r.hi)}<br>${t("performance")} ${hms(a?.value)} · ${t("physiological")} ${hms(b?.value)}` : "";
+        const h0 = latest[`pace_${k}_hr_start`]?.value, h1 = latest[`pace_${k}_hr_late`]?.value;
+        const meta = r ? `${paceS(r.value / (Number(dist) / 1000))} /km · ${hms(r.lo)}–${hms(r.hi)}<br>${t("performance")} ${hms(a?.value)} · ${t("physiological")} ${hms(b?.value)}${h0 ? `<br>${t("HR guide")} ${num(h0)} → ${num(h1)} bpm` : ""}` : "";
         return kpi(t(String(label)), hms(r?.value), "", meta, "race", false, g ? `Garmin ${hms(g.value)}` : undefined);
       }).join("")}</div>
       <div class="section-title">Training</div>
@@ -476,6 +533,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
         <input type="date" id="pick" value="${date}" min="${all[0]}" max="${all[all.length - 1]}">
       </div>
 
+      ${await readinessCard(date)}
       <div class="section-title">${t("Night")}</div>
       <div class="grid g-3">
         ${kpi("Sleep score", num(sum.sleep_score ?? scores.overall?.value), "", "", undefined, true, scores.overall?.qualifierKey ? t(cap(scores.overall.qualifierKey)) : undefined)}
@@ -656,11 +714,111 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
         markLine: { symbol: "none", lineStyle: { color: C.amber, type: "dashed" }, data: [{ yAxis: 5 }] } }] });
   },
 
+  async load(el) {
+    const d = await call<Row>("load");
+    const daily: Row[] = d.daily;
+    if (!daily.length) {
+      el.innerHTML = `${header("Load", "")}<div class="empty">${t("Load appears after the models run.")}</div>`;
+      return;
+    }
+    const last = daily[daily.length - 1];
+    const form = (tsb: number) => (tsb > 15 ? [t("Fresh"), "good"] : tsb > 5 ? [t("Ready to race"), "good"] : tsb > -10 ? [t("Neutral"), ""] : tsb > -30 ? [t("Productive fatigue"), "warn"] : [t("High fatigue"), "bad"]);
+    const [fl, fc] = form(last.tsb ?? 0);
+    const L = (m: string) => latest[m]?.value;
+    el.innerHTML = `${header("Load", "Training stress from Pulse's own model: 100 points = one hour at critical speed")}
+      <div class="grid g-5">
+        ${kpi("Fitness (CTL)", num(last.ctl), "", t("42-day average load"), "load_model", true)}
+        ${kpi("Fatigue (ATL)", num(last.atl), "", t("7-day average load"), "load_model")}
+        ${kpi("Form (TSB)", (last.tsb > 0 ? "+" : "") + num(last.tsb), "", `<span class="flag ${fc}">${fl}</span>`, "load_model")}
+        ${kpi("ACWR", num(last.acwr, 2), "", last.acwr > 1.5 ? `<span class="flag bad">${t("load spike")}</span>` : last.acwr < 0.8 ? t("detraining range") : t("0.8–1.3 is the sweet spot"), "load_model")}
+        ${kpi("Monotony", num(last.monotony, 2), "", `${t("strain")} ${num(last.strain)}`, "load_model")}
+      </div>
+      <div class="grid g-2" style="margin-top:16px">
+        <div class="card"><h3>${t("Fitness, fatigue and daily load")} ${info("load_model")}</h3><div class="chart tall" id="c-pmc"></div></div>
+        <div class="card"><h3>${t("Form (TSB)")} ${info("load_model")}</h3><div class="chart tall" id="c-tsb"></div></div>
+      </div>
+      <div class="grid g-21" style="margin-top:16px">
+        <div class="card"><h3>${t("Form projection, next 28 days")} ${info("load_model")}</h3><div class="chart" id="c-proj"></div>
+          <p class="note">${t("Rest = no training · Taper = half of your last 4 weeks' daily load · Maintain = same load. Race-day form between +5 and +20 is the usual target.")}</p></div>
+        <div class="card"><h3>${t("Durability")} ${info("durability")}</h3>
+          <div class="chips" style="margin-bottom:12px">
+            <span class="chip">${t("drift point")} <b>${L("dur_onset_km") ? num(L("dur_onset_km"), 1) + " km" : "–"}</b></span>
+            <span class="chip">${t("long runs without drift")} <b>${L("dur_held_frac") != null ? Math.round(L("dur_held_frac") * 100) + "%" : "–"}</b></span>
+            <span class="chip">${t("longest without drift")} <b>${L("dur_longest_held_km") ? num(L("dur_longest_held_km"), 1) + " km" : "–"}</b></span>
+            <span class="chip">${t("median decoupling")} <b>${L("dur_decoupling_pct") != null ? num(L("dur_decoupling_pct"), 1) + "%" : "–"}</b></span>
+          </div><div class="chart short" id="c-dur"></div></div>
+      </div>
+      <div class="card" style="margin-top:16px"><h3>${t("Recent activities")}</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Name</th><th>Type</th><th class="num">${t("Pulse load")}</th><th class="num">${t("method")}</th></tr></thead>
+        <tbody>${(d.recent as Row[]).map((a) => `<tr><td>${a.date}</td><td>${a.name ?? ""}</td><td style="color:var(--text-3)">${(a.type ?? "").replace("_", " ")}</td><td class="num">${num(a.load)}</td><td class="num">${a.method}</td></tr>`).join("")}</tbody></table></div></div>`;
+    const dd = daily.map((x) => x.date);
+    const recent = daily.slice(-180);
+    chart($("#c-pmc"), {
+      tooltip: { trigger: "axis" }, legend: { top: 0, right: 0 }, axisPointer: { link: [{ xAxisIndex: "all" }] },
+      grid: [{ top: 36, height: "52%", left: 48, right: 16 }, { top: "74%", height: "18%", left: 48, right: 16 }],
+      xAxis: [{ type: "category", data: recent.map((x) => x.date), gridIndex: 0, axisLabel: { show: false } }, { type: "category", data: recent.map((x) => x.date), gridIndex: 1, axisLabel: { formatter: (v: string) => v.slice(5) } }],
+      yAxis: [{ type: "value", gridIndex: 0 }, { type: "value", gridIndex: 1, splitNumber: 2 }],
+      series: [
+        glowLine(t("Fitness (CTL)"), recent.map((x) => x.ctl), C.cyan, true, { xAxisIndex: 0, yAxisIndex: 0 }),
+        glowLine(t("Fatigue (ATL)"), recent.map((x) => x.atl), C.coral, false, { xAxisIndex: 0, yAxisIndex: 0 }),
+        { name: t("Daily load"), type: "bar", xAxisIndex: 1, yAxisIndex: 1, data: recent.map((x) => x.load), barMaxWidth: 4, itemStyle: { color: C.violet, borderRadius: [2, 2, 0, 0] } },
+      ],
+    });
+    chart($("#c-tsb"), {
+      tooltip: { trigger: "axis" }, xAxis: { type: "category", data: recent.map((x) => x.date), axisLabel: { formatter: (v: string) => v.slice(5) } }, yAxis: { type: "value" },
+      visualMap: { show: false, dimension: 1, pieces: [{ lt: -30, color: C.red }, { gte: -30, lt: -10, color: C.amber }, { gte: -10, lt: 5, color: C.text2 }, { gte: 5, color: C.green }] },
+      series: [{ type: "bar", data: recent.map((x) => x.tsb), barMaxWidth: 4,
+        markArea: { silent: true, data: [[{ yAxis: 5, itemStyle: { color: "rgba(74,222,128,0.07)" } }, { yAxis: 20 }], [{ yAxis: -30, itemStyle: { color: "rgba(255,181,71,0.06)" } }, { yAxis: -10 }]] } }],
+    });
+    const proj: Row[] = d.projection;
+    const sc = ["rest", "taper", "maintain"];
+    chart($("#c-proj"), {
+      tooltip: { trigger: "axis", valueFormatter: (v: number) => (v > 0 ? "+" : "") + v?.toFixed(0) }, legend: { top: 0, right: 0 }, grid: { top: 36 },
+      xAxis: { type: "category", data: Array.from(new Set(proj.map((x) => x.date))), axisLabel: { formatter: (v: string) => v.slice(5) } }, yAxis: { type: "value" },
+      series: sc.map((name, i) => glowLine(t(name.charAt(0).toUpperCase() + name.slice(1)), proj.filter((x) => x.scenario === name).map((x) => x.tsb), [C.green, C.cyan, C.coral][i], false,
+        i === 1 ? { markArea: { silent: true, data: [[{ yAxis: 5, itemStyle: { color: "rgba(74,222,128,0.07)" } }, { yAxis: 20 }]] } } : {})),
+    });
+    const dur: Row[] = d.durability;
+    chart($("#c-dur"), {
+      tooltip: { trigger: "item", formatter: (p: any) => `${p.data[2]} · ${p.data[3] ?? ""}<br>${p.data[4] ? t("drift from km") + " " + p.data[1].toFixed(1) : t("no drift over") + " " + p.data[1].toFixed(1) + " km"}` },
+      xAxis: { type: "time" }, yAxis: { type: "value", name: "km" },
+      series: [{ type: "scatter", symbolSize: 9, data: dur.map((x) => [x.date, x.drift_onset_km ?? x.distance_km, x.date, x.name, x.drift_onset_km != null]),
+        itemStyle: { color: (p: any) => (p.data[4] ? C.amber : C.green) } }],
+    });
+    void dd;
+  },
+
   async methods(el) {
     el.innerHTML = `${header("Methods", "What every number represents and exactly how Pulse computes it")}
       <div class="methods">${Object.keys(DOCS).map((id) => doc(id)!).map((d) => `<div class="card" data-info="${d.id}"><h3>${d.name}</h3><p>${d.short}</p></div>`).join("")}</div>`;
   },
 };
+
+const FLAG_TEXT: Record<string, string> = {
+  hrv_suppressed: "HRV below your normal band for 3+ days",
+  illness_or_overreach: "HRV low and resting HR high together: possible illness or overreaching",
+  sleep_debt: "Sleep debt above 5 hours this week",
+  load_spike: "Acute load spike (ACWR > 1.5)",
+};
+let bodyCache: Row | null = null;
+async function readinessCard(date: string): Promise<string> {
+  try { bodyCache = await call<Row>("body"); } catch { return ""; }
+  const r: Row | undefined = (bodyCache!.daily as Row[]).find((x) => x.date === date);
+  if (!r || r.readiness == null) return "";
+  const flags: string[] = JSON.parse(r.flags || "[]");
+  const col = r.readiness >= 70 ? C.green : r.readiness >= 45 ? C.amber : C.red;
+  const comp = (label: string, v: number | null) => `<div class="comp"><span>${t(label)}</span><b style="color:${v == null ? C.text3 : v >= 0 ? C.green : C.coral}">${v == null ? "–" : (v > 0 ? "+" : "") + v.toFixed(0)}</b></div>`;
+  return `<div class="card ready" style="margin-top:12px">
+    <div class="ring" style="--p:${r.readiness};--c:${col}"><div><b>${Math.round(r.readiness)}</b><span>${t("readiness")}</span></div></div>
+    <div class="ready-body"><h3 style="margin:0 0 6px">${t("Pulse readiness")} ${info("readiness")}</h3>
+      <div class="comps">${comp("HRV", r.r_hrv)}${comp("Resting HR", r.r_rhr)}${comp("Sleep", r.r_sleep)}${comp("Form (TSB)", r.r_load)}</div>
+      <div class="chips" style="margin-top:10px">
+        <span class="chip">HRV 7d <b>${num(r.hrv_ln7)}</b> ms · ${t("normal")} ${num(r.hrv_band_lo)}–${num(r.hrv_band_hi)}</span>
+        <span class="chip">${t("sleep debt")} <b>${num(r.sleep_debt_h, 1)} h</b></span>
+        <span class="chip">${t("sleep need")} <b>${num(r.sleep_need_h, 1)} h</b></span>
+      </div>
+      ${flags.length ? `<div class="flags">${flags.map((f) => `<div class="flag bad">⚠ ${t(FLAG_TEXT[f] ?? f)}</div>`).join("")}</div>` : `<div class="flags"><span class="flag good">${t("No warning signs")}</span></div>`}
+    </div></div>`;
+}
 
 function decoFlag(v?: number | null) {
   if (v == null) return "–";
@@ -668,4 +826,4 @@ function decoFlag(v?: number | null) {
   return `<span class="flag ${cls}">${v.toFixed(1)}%</span>`;
 }
 
-go("overview");
+renderProfiles().then(() => go("overview"));

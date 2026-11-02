@@ -1,8 +1,9 @@
 """Garmin authentication backed by the macOS Keychain.
 
-Only the OAuth token JSON is stored (Keychain service ``garmin-sync``,
-account ``oauth-tokens``). The password is used once during ``login`` and
-never persisted. Nothing in this module prints or logs token contents.
+Per profile, Keychain service ``garmin-sync`` holds ``<slug>:personal-api-key`` (official
+Personal API key) and ``<slug>:oauth-tokens`` (optional unofficial login tokens). The first
+profile also falls back to the pre-profile accounts ``personal-api-key`` / ``oauth-tokens``.
+Passwords are used once during ``login`` and never persisted. Nothing here prints secrets.
 """
 
 from __future__ import annotations
@@ -19,8 +20,27 @@ ACCOUNT = "oauth-tokens"
 KEY_ACCOUNT = "personal-api-key"
 
 
+def _slug() -> str:
+    from .paths import SLUG
+
+    return SLUG
+
+
+def _get(kind: str) -> str | None:
+    from .paths import LEGACY_SLUG
+
+    v = keyring.get_password(SERVICE, f"{_slug()}:{kind}")
+    if v is None and _slug() == LEGACY_SLUG:
+        v = keyring.get_password(SERVICE, kind)
+    return v
+
+
+def _set(kind: str, value: str) -> None:
+    keyring.set_password(SERVICE, f"{_slug()}:{kind}", value)
+
+
 def _save_tokens(client: Garmin) -> None:
-    keyring.set_password(SERVICE, ACCOUNT, client.client.dumps())
+    _set(ACCOUNT, client.client.dumps())
 
 
 def interactive_login() -> None:
@@ -35,7 +55,7 @@ def interactive_login() -> None:
     client.login()
     _save_tokens(client)
     del password
-    print(f"Logged in as {client.get_full_name()}. Tokens saved to Keychain ({SERVICE}/{ACCOUNT}).")
+    print(f"Logged in as {client.get_full_name()}. Tokens saved to Keychain ({SERVICE}/{_slug()}:{ACCOUNT}).")
 
 
 def set_api_key() -> None:
@@ -43,13 +63,13 @@ def set_api_key() -> None:
     key = getpass.getpass("Garmin Personal API key (hidden): ").strip()
     if not key:
         raise SystemExit("No key entered.")
-    keyring.set_password(SERVICE, KEY_ACCOUNT, key)
+    _set(KEY_ACCOUNT, key)
     del key
-    print(f"Personal API key saved to Keychain ({SERVICE}/{KEY_ACCOUNT}).")
+    print(f"Personal API key saved to Keychain ({SERVICE}/{_slug()}:{KEY_ACCOUNT}).")
 
 
 def get_unofficial() -> Garmin | None:
-    tokens = keyring.get_password(SERVICE, ACCOUNT)
+    tokens = _get(ACCOUNT)
     if not tokens:
         return None
     client = Garmin()
@@ -63,7 +83,7 @@ def get_client():
     """Return a Hybrid client: official Personal API first, unofficial login as fallback."""
     from .personal import Hybrid, PersonalClient
 
-    key = keyring.get_password(SERVICE, KEY_ACCOUNT)
+    key = _get(KEY_ACCOUNT)
     personal = PersonalClient(key) if key else None
     del key
     unofficial = None
@@ -83,13 +103,13 @@ def persist(client) -> None:
 
 def token_status() -> str:
     """Describe credential presence and expiry without revealing any secret."""
-    has_key = keyring.get_password(SERVICE, KEY_ACCOUNT) is not None
+    has_key = _get(KEY_ACCOUNT) is not None
     key_line = "Personal API key: " + ("stored (expiry is shown on Garmin Connect web)" if has_key else "not set") + "\n"
     return key_line + "Unofficial login: " + _oauth_status()
 
 
 def _oauth_status() -> str:
-    tokens = keyring.get_password(SERVICE, ACCOUNT)
+    tokens = _get(ACCOUNT)
     if not tokens:
         return "No tokens stored."
     try:
@@ -117,9 +137,9 @@ def _oauth_status() -> str:
 
 
 def logout() -> None:
-    for account in (ACCOUNT, KEY_ACCOUNT):
+    for account in (f"{_slug()}:{ACCOUNT}", f"{_slug()}:{KEY_ACCOUNT}"):
         try:
             keyring.delete_password(SERVICE, account)
         except keyring.errors.PasswordDeleteError:
             pass
-    print("Removed Garmin API key and tokens from Keychain.")
+    print(f"Removed Garmin API key and tokens of profile '{_slug()}' from Keychain.")

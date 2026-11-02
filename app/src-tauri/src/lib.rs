@@ -20,15 +20,103 @@ fn project_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap_or_default()
 }
 
+// ---------------------------------------------------------------- profiles
+// Registry shared with the Python sync: data/profiles.json {active, profiles:[{slug,name,created}]}.
+
+fn registry_path() -> PathBuf {
+    project_root().join("data/profiles.json")
+}
+
+fn registry() -> Value {
+    std::fs::read_to_string(registry_path()).ok().and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({"active": null, "profiles": []}))
+}
+
+fn save_registry(v: &Value) -> Result<(), String> {
+    let tmp = registry_path().with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(v).unwrap()).map_err(|e| e.to_string())?;
+    std::fs::rename(tmp, registry_path()).map_err(|e| e.to_string())
+}
+
+fn active_slug() -> String {
+    registry().get("active").and_then(|v| v.as_str()).unwrap_or("giacomo").to_string()
+}
+
+fn profile_dir() -> PathBuf {
+    project_root().join("data/profiles").join(active_slug())
+}
+
+fn slugify(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.trim().to_lowercase().chars() {
+        if c.is_ascii_alphanumeric() { out.push(c) } else if !out.ends_with('-') { out.push('-') }
+    }
+    let s = out.trim_matches('-').chars().take(40).collect::<String>();
+    if s.is_empty() { "athlete".into() } else { s }
+}
+
+#[tauri::command]
+fn profiles() -> Result<Value, String> {
+    let mut reg = registry();
+    if let Some(list) = reg.get_mut("profiles").and_then(|v| v.as_array_mut()) {
+        for p in list.iter_mut() {
+            let slug = p.get("slug").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let has_data = project_root().join("data/profiles").join(&slug).join("garmin.db").exists();
+            p["has_data"] = json!(has_data);
+        }
+    }
+    Ok(reg)
+}
+
+#[tauri::command]
+fn set_profile(slug: String) -> Result<(), String> {
+    let mut reg = registry();
+    let exists = reg["profiles"].as_array().map(|a| a.iter().any(|p| p["slug"] == slug.as_str())).unwrap_or(false);
+    if !exists {
+        return Err(format!("no profile {slug}"));
+    }
+    reg["active"] = json!(slug);
+    save_registry(&reg)
+}
+
+/// Create a profile and store its Garmin Personal API key in the macOS Keychain
+/// (service garmin-sync, account <slug>:personal-api-key). The key never touches disk.
+#[tauri::command]
+fn add_profile(name: String, api_key: String) -> Result<String, String> {
+    let name = name.trim().to_string();
+    let key = api_key.trim().to_string();
+    if name.is_empty() || key.len() < 10 {
+        return Err("name and API key are required".into());
+    }
+    let slug = slugify(&name);
+    let mut reg = registry();
+    if reg["profiles"].as_array().map(|a| a.iter().any(|p| p["slug"] == slug.as_str())).unwrap_or(false) {
+        return Err(format!("a profile called '{slug}' already exists"));
+    }
+    keyring::Entry::new("garmin-sync", &format!("{slug}:personal-api-key"))
+        .and_then(|e| e.set_password(&key))
+        .map_err(|e| format!("could not save the key in Keychain: {e}"))?;
+    std::fs::create_dir_all(project_root().join("data/profiles").join(&slug)).map_err(|e| e.to_string())?;
+    let created = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    reg["profiles"].as_array_mut().ok_or("bad registry")?.push(json!({"slug": slug, "name": name, "created": created}));
+    reg["active"] = json!(slug);
+    save_registry(&reg)?;
+    Ok(slug)
+}
+
 fn db() -> Result<Connection, String> {
-    let path = project_root().join("data/garmin.db");
+    let path = profile_dir().join("garmin.db");
     Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| format!("cannot open {}: {e}", path.display()))
 }
 
 /// Run a query and return rows as JSON objects (column name -> value).
 fn rows(sql: &str, params: &[&dyn ToSql]) -> Result<Value, String> {
-    let con = db()?;
+    let con = match db() {
+        Ok(c) => c,
+        Err(_) if !profile_dir().join("garmin.db").exists() => return Ok(json!([])),
+        Err(e) => return Err(e),
+    };
     let mut stmt = match con.prepare(sql) {
         Ok(s) => s,
         // A table may not exist yet (e.g. models not run): return empty, not an error.
@@ -59,7 +147,7 @@ const RUN_TYPES: &str = "('running','trail_running','treadmill_running','track_r
 
 #[tauri::command]
 fn overview() -> Result<Value, String> {
-    let last_sync = std::fs::metadata(project_root().join("data/garmin.db"))
+    let last_sync = std::fs::metadata(profile_dir().join("garmin.db"))
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
@@ -155,7 +243,7 @@ fn daily(days: i64) -> Result<Value, String> {
 }
 
 fn raw_day(date: &str, name: &str) -> Value {
-    let path = project_root().join("data/raw/daily").join(date).join(format!("{name}.json"));
+    let path = profile_dir().join("raw/daily").join(date).join(format!("{name}.json"));
     std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null)
 }
 
@@ -241,9 +329,30 @@ fn day(date: String) -> Result<Value, String> {
 }
 
 #[tauri::command]
+fn load() -> Result<Value, String> {
+    Ok(json!({
+        "daily": rows("SELECT * FROM load_daily WHERE date > date('now','-400 day') ORDER BY date", &[])?,
+        "projection": rows("SELECT * FROM load_projection ORDER BY date", &[])?,
+        "recent": rows("SELECT l.*, a.name, a.moving_s, a.distance_m FROM activity_load l JOIN activities a USING(activity_id)
+                        ORDER BY a.start_local DESC LIMIT 20", &[])?,
+        "durability": rows("SELECT f.date, f.drift_onset_km, f.distance_km, f.decoupling_pct, a.name FROM run_features f JOIN activities a USING(activity_id)
+                            WHERE f.dur_s >= 4500 AND f.gap_cv < 0.12 ORDER BY f.date", &[])?,
+    }))
+}
+
+#[tauri::command]
+fn body() -> Result<Value, String> {
+    Ok(json!({
+        "daily": rows("SELECT * FROM body_daily WHERE date > date('now','-180 day') ORDER BY date", &[])?,
+        "stats": rows("SELECT * FROM body_stats", &[])?,
+    }))
+}
+
+#[tauri::command]
 fn days_with_detail() -> Result<Value, String> {
-    let dir = project_root().join("data/raw/daily");
-    let mut out: Vec<String> = std::fs::read_dir(dir).map_err(|e| e.to_string())?
+    let dir = profile_dir().join("raw/daily");
+    let Ok(rd) = std::fs::read_dir(dir) else { return Ok(json!([])) };
+    let mut out: Vec<String> = rd
         .filter_map(|e| e.ok())
         .filter(|e| e.path().join("sleep_detail.json").metadata().map(|m| m.len() > 2000).unwrap_or(false))
         .filter_map(|e| e.file_name().into_string().ok())
@@ -269,7 +378,7 @@ async fn run_sync(app: AppHandle) -> Result<i32, String> {
     let root = project_root();
     tauri::async_runtime::spawn_blocking(move || {
         let mut child = Command::new(uv_binary())
-            .args(["run", "garmin-sync", "sync"])
+            .args(["run", "garmin-sync", "--profile", &active_slug(), "sync"])
             .current_dir(&root)
             .env("PYTHONUNBUFFERED", "1")
             .stdout(Stdio::piped())
@@ -303,7 +412,7 @@ async fn run_sync(app: AppHandle) -> Result<i32, String> {
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            overview, estimates, zones, mean_max, segments, run_features, dfa, activities, activity, daily, day, days_with_detail, run_sync
+            overview, estimates, zones, mean_max, segments, run_features, dfa, activities, activity, daily, day, days_with_detail, run_sync, profiles, set_profile, add_profile, load, body
         ])
         .run(tauri::generate_context!())
         .expect("error while running Pulse");
@@ -333,6 +442,9 @@ pub fn serve(port: u16) {
             "daily" => daily(arg("days")),
             "day" => day(query.split('&').filter_map(|kv| kv.split_once('=')).find(|(a, _)| *a == "date").map(|(_, v)| v.to_string()).unwrap_or_default()),
             "days_with_detail" => days_with_detail(),
+            "profiles" => profiles(),
+            "load" => load(),
+            "body" => body(),
             other => Err(format!("unknown command {other}")),
         };
         let cors = tiny_http::Header::from_bytes("Access-Control-Allow-Origin", "*").unwrap();

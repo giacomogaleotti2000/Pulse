@@ -119,3 +119,22 @@ def decoupling(s: pd.DataFrame, warmup: int = 600) -> dict | None:
         "hr_drift_pct": (b["hr"].mean() - a["hr"].mean()) / a["hr"].mean() * 100,
         "gap_mps": body["gap_mps"].mean(), "hr": body["hr"].mean(), "dur_s": len(body),
     }
+
+
+def drift_onset_km(s: pd.DataFrame, warmup: int = 600, base_end: int = 1800, drop: float = 0.05) -> float | None:
+    """Durability point: first km where 10-min rolling efficiency (GAP/HR) stays > `drop`
+    below its early-run baseline (minutes 10-30) for 5 minutes. None if it never happens."""
+    if len(s) < 4500:
+        return None
+    ef = (s["gap_mps"] / s["hr"]).where((s["gap_mps"] > 1.8) & s["hr"].between(80, 220))
+    roll = ef.rolling(600, min_periods=450).mean()
+    base = ef.iloc[warmup:base_end].mean()
+    if not np.isfinite(base):
+        return None
+    below = (roll < base * (1 - drop)).iloc[base_end:]
+    sustained = below.rolling(300, min_periods=300).sum() >= 300
+    if not sustained.any():
+        return None
+    t = int(sustained.idxmax()) - 300
+    d = s["distance_m"].iloc[t] if t < len(s) else None
+    return float(d) / 1000 if d is not None and np.isfinite(d) else None
