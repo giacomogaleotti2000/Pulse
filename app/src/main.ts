@@ -958,7 +958,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
         yAxis: [[t("HR"), {}], [t("Stress"), { min: 0, max: 100 }], ["Body battery", { min: 0, max: 100 }]].map(([name, ex], i) => ({
           type: "value", gridIndex: i, name, nameLocation: "middle", nameGap: 44, nameTextStyle: { color: C.text3, fontSize: 11 }, scale: true, splitNumber: 2, ...(ex as any) })),
         series: [
-          glowLine(t("HR"), hr, C.coral, true, { xAxisIndex: 0, yAxisIndex: 0, smooth: 0.2, markArea: acts.length ? { silent: true, label: { color: C.cyan, fontSize: 11 }, data: acts } : undefined }),
+          glowLine(t("HR"), hr, C.coral, true, { xAxisIndex: 0, yAxisIndex: 0, smooth: 0.2, markArea: acts.length ? { silent: true, label: { color: C.text, fontSize: 11, position: "insideTop", distance: 6, backgroundColor: "rgba(11,17,32,0.85)", borderColor: "rgba(56,232,255,0.35)", borderWidth: 1, borderRadius: 6, padding: [3, 6], overflow: "truncate", width: 140 }, data: acts } : undefined }),
           { name: t("Stress"), type: "bar", xAxisIndex: 1, yAxisIndex: 1, barWidth: 2, data: stress.map(([x, v]) => ({ value: [x, v], itemStyle: { color: stressColor(v) } })) },
           glowLine("Body battery", bb, C.green, true, { xAxisIndex: 2, yAxisIndex: 2, smooth: 0.3 }),
         ],
