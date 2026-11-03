@@ -190,7 +190,7 @@ def confidence(c: Ctx) -> dict[str, dict]:
     if pdet.get("conservative"):
         why.append(B(f"marathon shifted {pdet['conservative'] * 100:.0f}% towards the slow end until more evidence arrives",
                      f"maratona spostata del {pdet['conservative'] * 100:.0f}% verso il lato lento finché non arrivano più dati"))
-    if any(k.endswith("_excluded") for k in pdet):
+    if any(e.get("excluded") for e in pdet.get("estimators", [])):
         s -= 10
         why.append(B("one model gave a physiologically impossible time and was left out", "un modello dava un tempo fisiologicamente impossibile ed è stato escluso"))
     s = min(s, out["cs"]["score"] + 15)
@@ -477,8 +477,8 @@ def gaps(c: Ctx, conf: dict) -> list[dict]:
             B("Without steady runs with heart rate (chest strap or wrist) the physiological model is off and predictions rely on one model only.",
               "Senza corse costanti con frequenza cardiaca (fascia o polso) il modello fisiologico è spento e le previsioni si basano su un solo modello."),
             ["easy", "progression"], B("Verification: 'HR vs pace' appears on the Thresholds page.", "Verifica: 'FC vs passo' compare nella pagina Soglie."), ["predictions", "lt2_hr"])
-    if any(k.endswith("_excluded") for k in pm):
-        add("model_conflict", "medium", B("The two prediction models disagree", "I due modelli di previsione non concordano"),
+    if any(e.get("excluded") for e in pm.get("estimators", [])):
+        add("model_conflict", "medium", B("A prediction method disagrees with your physiology", "Un metodo di previsione è in contrasto con la tua fisiologia"),
             B("One model gives a marathon time faster than your critical speed allows, so it is left out. With the heart-rate model this usually means your HR at a given pace in training understates race-day drift.",
               "Un modello dà una maratona più veloce di quanto la tua velocità critica consenta, quindi viene escluso. Se è il modello a frequenza cardiaca, di solito la tua FC a un dato ritmo in allenamento sottostima la deriva del giorno di gara."),
             ["mp_long", "tt20"], B("Verification: HR in the second marathon-pace block shows the real drift; the models move closer.",

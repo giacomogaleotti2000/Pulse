@@ -355,6 +355,8 @@ fn predictions() -> Result<Value, String> {
         "garmin": rows("SELECT date, metric, value FROM metrics WHERE metric LIKE 'race_pred_%' ORDER BY date", &[])?,
         "cs_detail": rows("SELECT detail FROM estimates WHERE metric = 'cs_mps' ORDER BY date DESC LIMIT 1", &[])?,
         "hr_fit": rows("SELECT detail FROM estimates WHERE metric = 'hr_speed_slope' ORDER BY date DESC LIMIT 1", &[])?,
+        "pred_detail": rows("SELECT metric, detail FROM estimates WHERE metric IN ('pred_5k_s','pred_10k_s','pred_half_s','pred_marathon_s')
+                             AND date = (SELECT max(date) FROM estimates WHERE metric = 'pred_marathon_s' OR metric = 'pred_half_s')", &[])?,
         "laps": rows(&format!(
             "SELECT a.activity_id, a.date, a.name, l.lap_index, l.distance_m, l.duration_s, l.avg_speed_mps, l.avg_hr,
                     SUM(l.distance_m) OVER (PARTITION BY l.activity_id ORDER BY l.lap_index) - l.distance_m AS start_m

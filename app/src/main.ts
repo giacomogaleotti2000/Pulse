@@ -1101,12 +1101,27 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
     const L = (m: string) => latest[m];
     const r = L(`pred_${k}_s`), a = L(`pred_cs_${k}_s`), b = L(`pred_hr_${k}_s`);
     const gl = G(k).at(-1);
+    const pdet: Row = (() => { try { return JSON.parse((pd.pred_detail as Row[]).find((x) => x.metric === `pred_${k}_s`)?.detail ?? "{}"); } catch { return {}; } })();
+    const ests: Row[] = pdet.estimators ?? [];
+    const pctS = (x?: number | null) => (x == null ? "–" : `${(x * 100).toFixed(1)}%`);
+    const estInputs = (e: Row): string => {
+      const i = e.inputs ?? {};
+      if (e.id === "race_eq") {
+        const top = (i.races ?? [])[0];
+        return `${t("Riegel exponent")} ${i.k} (${i.k_pairs} ${t("own race pairs")})` + (top ? `; ${t("main race")}: ${top.date}, ${(top.dist_m / 1000).toFixed(1)} km ${t("in")} ${hms(top.time_s)}` +
+          (top.fitness_adj_pct != null ? `, ${t("fitness since then")} ${top.fitness_adj_pct > 0 ? "+" : ""}${top.fitness_adj_pct}%` : "") + (top.hot ? `, ${t("hot day")}` : "") : "");
+      }
+      if (e.id === "cs") return `CS ${pace(i.cs_mps)} /km` + (i.pct_cs ? `, ${t("race at")} ${i.pct_cs}% CS, ${i.own_marathons} ${t("own marathons")}` : i.dprime_m ? `, D′ ${i.dprime_m} m` : "");
+      if (e.id === "hr") return `${t("race HR")} ${i.race_hr ?? "–"} bpm (${i.own_races} ${t("own races at this distance")})`;
+      if (e.id === "tanda") return `${i.km_week} km/${t("week")}, ${t("mean pace")} ${paceS(i.mean_pace_s_km)} /km (${t("8 weeks")})`;
+      if (e.id === "long_run") return `${i.long_runs} ${t("long runs ≥24 km")}, ${t("longest")} ${i.longest_km} km, ${t("race HR")} ${i.race_hr} bpm`;
+      return "";
+    };
     const v = r ? dist / r.value : null; // predicted speed
     const csd = pd.cs_detail[0]?.detail ? JSON.parse(pd.cs_detail[0].detail) : null;
     const fit = pd.hr_fit[0]?.detail ? JSON.parse(pd.hr_fit[0].detail) : null;
     const env: Row[] = csd?.envelope ?? [];
     const longest = env.length ? Math.max(...env.map((e) => e.duration_s)) : 0;
-    const wPerf = longest >= 900 ? 50 : 25;
 
     // race-pace laps: within ±10 s/km of predicted pace
     const tgt = v ? 1000 / v : null;
@@ -1120,7 +1135,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
       hr: ls.reduce((s2, l) => s2 + (l.avg_hr ?? 0) * l.distance_m, 0) / ls.reduce((s2, l) => s2 + l.distance_m, 0),
     })).filter((x) => x.km >= (k === "5k" ? 1 : k === "10k" ? 2 : 3)).reverse();
 
-    el.innerHTML = `${header("Predictions", "Race-time estimates from Pulse's two models, and the evidence behind them")}
+    el.innerHTML = `${header("Predictions", "Race-time estimates from several published methods, weighted by how recent and specific their data are and by how well they predicted your races")}
       <div class="grid g-4">${RACES.map(([kk, lab, d]) => {
         const rr = L(`pred_${kk}_s`), gg = G(kk).at(-1);
         return `<div class="card kpi pick ${kk === k ? "accent" : ""}" data-race="${kk}"><div class="label">${t(lab)}${info("race")}</div>
@@ -1131,8 +1146,9 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
       <div class="confrow" style="margin-top:12px">${t("Prediction confidence")}: ${confBadge("predictions")}</div>
       <div class="section-title">${t(label)} · ${t("How the estimate is built")}</div>
       <div class="grid g-21">
-        <div class="card"><h3>${t("Models compared")} ${info("race")}</h3><div class="chart" id="c-models" style="height:240px"></div>
-          <p class="note">${t("Pulse blend")} = ${wPerf}% ${t("performance")} + ${100 - wPerf}% ${t("physiological")}. ${longest < 900 ? t("The performance model gets less weight because your longest recent all-out effort is under 15 minutes.") : t("Both models weigh equally because you have a recent all-out effort of 15+ minutes.")}</p></div>
+        <div class="card"><h3>${t("Models compared")} ${info("race")}</h3><div class="chart" id="c-models" style="height:${Math.max(240, 46 * (ests.length + 2))}px"></div>
+          <p class="note">${pdet.sigma != null ? `${t("Uncertainty")} ±${pctS(pdet.sigma)} (${t("about 1 race in 3 lands outside this")})` +
+            (pdet.conservative > 0 ? `. ${t("Shown")} ${Math.round(pdet.conservative * 100)}% ${t("of the way to the slow end of the band, because the methods have not yet proven they are not optimistic for you")}: ${t("central value")} ${hms(pdet.central_s)}.` : `. ${t("No shift towards the slow end: the methods have a good track record on your races.")}`) : ""}</p></div>
         <div class="card"><h3>${t("Race plan at this estimate")}</h3>
           <div class="plan">
             <div><span>${t("Target pace")}</span><b>${paceS(r ? r.value / (dist / 1000) : null)} /km</b></div>
@@ -1143,6 +1159,15 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
             <div><span>${t("Pace vs critical speed")}</span><b>${v && L("cs_mps") ? Math.round((v / L("cs_mps").value) * 100) + "%" : "–"}</b></div>
           </div></div>
       </div>
+      ${ests.length ? `<div class="card" style="margin-top:16px"><h3>${t("Methods behind the estimate")} ${info("race")}</h3>
+        <div class="table-wrap"><table><thead><tr><th>${t("Method")}</th><th class="num">${t("Estimate")}</th><th class="num">±</th><th class="num">${t("Weight")}</th><th>${t("Data used")}</th><th>${t("Scientific basis")}</th></tr></thead>
+        <tbody>${ests.map((e) => `<tr class="${e.excluded ? "muted" : ""}"><td><b>${t(e.label)}</b></td>
+          <td class="num">${hms(e.t)}${e.bias_pct ? `<div class="meta">${t("raw")} ${hms(e.raw_s)}, ${t("slowed")} ${e.bias_pct}% ${t("after optimistic misses")}</div>` : ""}</td>
+          <td class="num">${pctS(e.sigma)}${e.n_cal ? `<div class="meta">${t("checked on")} ${e.n_cal} ${t("races")}</div>` : `<div class="meta">${t("literature prior")}</div>`}</td>
+          <td class="num">${e.excluded ? `<span class="flag warn">${t("excluded")}</span>` : `${Math.round((e.weight ?? 0) * 100)}%`}</td>
+          <td>${estInputs(e)}${e.excluded ? `<div class="meta">${t(e.excluded)}</div>` : ""}${e.capped ? `<div class="meta">${t("held at the physiological ceiling")}</div>` : ""}</td>
+          <td class="meta">${e.ref}</td></tr>`).join("")}</tbody></table></div>
+        <p class="note">${t("Each method gives a time and an uncertainty. The uncertainty starts from the published error of the method, grows when the data are old or far from the race (distance, pace), and is then corrected by the method's real error on your past races, predicted without looking ahead. Weights are inverse to the uncertainty, so the most recent and most specific evidence counts most.")}</p></div>` : ""}
       <div class="card" style="margin-top:16px"><h3>${t("Estimate over time")}</h3><div class="chart" id="c-ptime"></div></div>
 
       <div class="section-title">${t("Evidence: performance model")} ${info("cs")}</div>
@@ -1205,8 +1230,12 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
     }
 
     // models compared: dot + whisker per model
+    const ECOL: Record<string, string> = { race_eq: C.coral, cs: C.violet, hr: C.green, tanda: C.amber, long_run: C.text2 };
+    const Z = 1.2816;
     const mrows = [
-      [t("Performance (CS/D′)"), a, C.violet], [t("Physiological (HR)"), b, C.green], [t("Pulse blend"), r, C.cyan],
+      ...(ests.length ? ests.map((e) => [t(e.label), { value: e.t, lo: e.t * Math.exp(-Z * e.sigma), hi: e.t * Math.exp(Z * e.sigma) }, e.excluded ? C.text3 : ECOL[e.id] ?? C.text2])
+        : [[t("Performance (CS/D′)"), a, C.violet], [t("Physiological (HR)"), b, C.green]]),
+      [t("Pulse blend"), r, C.cyan],
       ...(gl ? [["Garmin", { value: gl.value, lo: null, hi: null }, C.amber]] : []),
     ] as [string, Row | undefined, string][];
     const allT = mrows.flatMap((m) => [m[1]?.value, m[1]?.lo, m[1]?.hi]).filter((x): x is number => x != null);
@@ -1235,13 +1264,15 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
     const ser = (m: string) => est.filter((e) => e.metric === m).map((e) => [e.date, e.value]);
     const blend = est.filter((e) => e.metric === `pred_${k}_s`);
     chart($("#c-ptime"), {
-      tooltip: { trigger: "axis", valueFormatter: (x: number) => hms(x) }, legend: { top: 0, right: 0, data: [t("Pulse blend"), t("Performance (CS/D′)"), t("Physiological (HR)"), "Garmin"] }, grid: { top: 36, left: 64 },
+      tooltip: { trigger: "axis", valueFormatter: (x: number) => hms(x) }, legend: { top: 0, right: 0, data: [t("Pulse blend"), t("Performance (CS/D′)"), t("Physiological (HR)"), t("Recent races"), ...(k === "marathon" ? [t("Training volume & pace")] : []), "Garmin"] }, grid: { top: 36, left: 64 },
       xAxis: { type: "time" }, yAxis: { type: "value", scale: true, inverse: true, axisLabel: { formatter: (x: number) => hms(x) } },
       series: [
         ...band("band", blend.map((e) => [e.date, e.lo]), blend.map((e) => [e.date, e.hi]), C.cyan),
         glowLine(t("Pulse blend"), blend.map((e) => [e.date, e.value]), C.cyan),
         glowLine(t("Performance (CS/D′)"), ser(`pred_cs_${k}_s`), C.violet, false, { lineStyle: { width: 1, color: C.violet, opacity: 0.6 } }),
         glowLine(t("Physiological (HR)"), ser(`pred_hr_${k}_s`), C.green, false, { lineStyle: { width: 1, color: C.green, opacity: 0.6 } }),
+        glowLine(t("Recent races"), ser(`pred_eq_${k}_s`), C.coral, false, { lineStyle: { width: 1, color: C.coral, opacity: 0.6 } }),
+        ...(k === "marathon" ? [glowLine(t("Training volume & pace"), ser("pred_tanda_marathon_s"), C.amber, false, { lineStyle: { width: 1, color: C.amber, opacity: 0.6 } })] : []),
         glowLine("Garmin", G(k).map((g) => [g.date, g.value]), C.amber, false, { lineStyle: { width: 1.5, type: "dashed", color: C.amber } }),
       ],
     });

@@ -153,19 +153,23 @@ export const DOCS_IT: Record<string, Partial<MetricDoc>> = {
   },
   race: {
     name: "Previsioni gara",
-    short: "I tuoi tempi su 5 km, 10 km, mezza e maratona dal modello di Pulse.",
+    short: "I tuoi tempi su 5 km, 10 km, mezza e maratona, da più metodi pubblicati pesati per la qualità delle loro evidenze.",
     represents:
       "Il tempo che la tua fisiologia attuale permette su un percorso piatto in buone condizioni, con passo regolare e buon rifornimento. È una lettura della forma, non una promessa: stato di allenamento, scarico, meteo e gestione della gara decidono il giorno.",
     computed: [
-      "Si combinano due modelli indipendenti, ed entrambi vengono verificati sulle tue gare.",
-      "Modello di prestazione (CS/D′). Fino a ~30 min, v = CS + D′/t. Oltre, la velocità scende sotto la CS in modo log-lineare: v = CS × (1 − E × ln(t / 30 min)) + D′/t. E, il coefficiente di resistenza, si calibra separatamente per mezza e maratona dalle tue gare passate (solo quelle prima della data della previsione). Una distanza mancante usa il rapporto di popolazione (E maratona = 1,25 × E mezza), e le due restano coerenti (E maratona tra 1 e 1,6 × E mezza, correggendo sempre verso il più lento); senza gare, un valore di popolazione corretto dal decoupling dei tuoi lunghi.",
-      "Modello fisiologico (FC). La frazione media della FC max tenuta in gara parte dai valori di popolazione (5 km ~95,5%, 10 km ~92,5%, mezza ~89,5%, maratona ~85,5%) e si sposta verso quelle che hai davvero tenuto nelle tue gare (corrette per il caldo), con più peso al valore di popolazione quando le gare sono poche. Quella FC diventa passo con la tua relazione FC-velocità, corretta per la deriva cardiaca su mezza e maratona.",
-      "Limiti fisiologici: una previsione più veloce del 94% della CS in maratona, del 99% in mezza o di CS + D′/t (con un margine del 15%) su 5 e 10 km è impossibile: un modello che la supera fino al 3% viene fermato al limite e pesa meno; oltre, viene escluso.",
-      "Ogni modello si corregge con il proprio errore mediano sulle tue gare passate (solo in un verso: un modello troppo ottimista viene rallentato; uno che sembra troppo lento non viene accelerato). I modelli pesano in base al loro errore passato.",
-      "Prudente per scelta: con poche gare per verificare, senza un calcolo plausibile della velocità critica o senza una maratona nello storico, il tempo mostrato si sposta verso il lato lento della banda. Man mano che arrivano dati torna verso il centro.",
+      "Fino a cinque metodi indipendenti danno ciascuno un tempo e un'incertezza (σ). Ognuno si basa su una relazione pubblicata; dove non esiste, l'app lo dice.",
+      "Gare recenti: ogni gara o test a tutta degli ultimi 12 mesi convertito con la formula di Riegel T₂ = T₁·(D₂/D₁)^k. k parte da 1,06 fino alla mezza (Riegel, ricavato dai record d'élite) e 1,08 in maratona (Vickers & Vertosick 2016: i maratoneti non d'élite calano più di quanto prevede 1,06–1,07), poi si sposta verso il tuo calo reale, misurato su coppie di tue gare. Le gare più vecchie vengono portate a oggi con la variazione della tua velocità a FC fissa (Buchheit 2014); quanto di quella variazione arrivi in gara (60%) è un'ipotesi di Pulse.",
+      "Velocità critica: CS/D′ con un calo oltre i 30 min per 5 km–mezza (Jones & Vanhatalo 2017). In maratona la quota di CS sostenibile viene da Smyth & Muniz-Pumares 2020 (circa 93% per chi chiude in 2,5 ore, 79% oltre le 5 ore; in mezzo Pulse interpola linearmente), corretta con la quota che hai tenuto davvero nelle tue maratone.",
+      "Frequenza cardiaca: la frazione media della FC max che tieni in gara (dalle tue gare, altrimenti valori di letteratura), convertita in passo con la tua relazione FC–velocità e la deriva cardiaca.",
+      "Volume e passo di allenamento (solo maratona): Tanda 2011, passo (s/km) = 17,1 + 140·e^(−0,0053·km a settimana) + 0,55·passo medio di allenamento, sulle ultime 8 settimane.",
+      "Lunghi (solo maratona, nessuno studio validato): la tua relazione FC–velocità riancorata sui lunghi da almeno 24 km delle ultime 8 settimane, letta alla tua FC di gara in maratona.",
+      "Incertezza di ogni metodo: il suo errore pubblicato, più una quota quando i dati sono vecchi, lontani dalla distanza di gara o corsi al caldo. Poi viene ricalibrata sulle tue gare passate, ognuna prevista solo con i dati disponibili prima. Le gare su altre distanze contano la metà. Un metodo rivelatosi troppo ottimista viene rallentato; uno troppo lento viene accelerato, ma servono il doppio delle prove.",
+      "Combinazione: una media pesata che tiene conto dei dati condivisi tra metodi (gare e CS usano le stesse gare; FC e lunghi la stessa relazione FC–velocità), così l'accordo tra metodi parenti non conta due volte. Le correlazioni sono un'ipotesi di Pulse.",
+      "Limiti fisiologici: più veloce del 94% della CS in maratona, del 99% in mezza o di CS + D′/t su 5 e 10 km è considerato non credibile (94% è un'ipotesi di Pulse: Smyth 2020 associa le partenze sopra questa quota a cali nel finale). Un metodo che supera il limite fino al 3% viene fermato al limite, oltre viene escluso.",
+      "Prudente quando le evidenze sono poche: il tempo mostrato si sposta dal valore centrale verso il lato lento della banda all'80%, in proporzione all'incertezza sul lato ottimista (nessuno spostamento a ±2,5%, il 90° percentile a ±6%). Man mano che le gare confermano i metodi, lo spostamento si riduce.",
     ],
     confidence:
-      "I due modelli divergono di più quando alla CS manca un recente sforzo a tutta di 15–20 min. Una gara di 10 km o uno sforzo duro di 20 minuti li riconcilia e restringe la banda. La guida FC mostra la frequenza attesa al passo previsto, a inizio e a fine gara.",
+      "Peso, incertezza e dati di ogni metodo sono nella tabella della pagina Previsioni. La banda si stringe con gare o test recenti vicini alla distanza obiettivo, dati FC regolari e, per la maratona, 8 settimane di registrazioni costanti.",
     garmin: "Mostrate accanto alle previsioni gara Garmin quando disponibili.",
   },
   load: {
