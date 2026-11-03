@@ -55,14 +55,30 @@ def _robust_linfit(x: np.ndarray, y: np.ndarray, iters: int = 3):
 
 # ---------------------------------------------------------------- critical speed
 
+DPRIME_RANGE = (15.0, 105.0)  # seconds at CS (D'/CS): ~60-400 m for a 4:20/km runner, scales with the athlete
+MIN_LONGEST_S = 600            # the envelope must reach at least 10 min to pin down CS
+DPRIME_PRIOR_S = 50.0          # D' prior in seconds at CS (~200 m at 4:10/km), used only without a plausible fit
+CS_RACE_MARGIN = 1.04          # a fitted CS may exceed what recent races imply by at most 4% ...
+CS_RACE_MARGIN_PER_MONTH = 0.005  # ... plus 0.5% per month since that race (fitness can improve), up to
+CS_RACE_MARGIN_MAX = 1.10
+
+
 def critical_speed(mm: pd.DataFrame, as_of: date, max_hr: float | None = None, col: str = "gap_mps", race_ids: set | None = None,
-                   windows: tuple[int, ...] = (90, 120, 180)) -> dict | None:
+                   windows: tuple[int, ...] = (90, 120, 180), check: bool = True,
+                   dprime_range: tuple[float, float] | None = DPRIME_RANGE) -> dict | None:
     """CS from the envelope of *maximal* efforts only.
 
     An effort counts as maximal when its mean HR reaches 88% of max HR (lag-tolerant for
-    3-5 min efforts: 85%). Submaximal training efforts bias CS low, so the window widens
-    (90 -> 120 -> 180 days) until at least 4 durations have a valid maximal effort.
+    3-5 min efforts: 85%), or when it belongs to a recognised race/test. The window widens
+    (90 -> 120 -> 180 days) until the fit is *plausible*:
+    - at least 4 durations, from at least 2 different sessions, reaching >= 10 min;
+    - D' inside a physiological range (60-400 m). A near-zero D' means the "envelope" is
+      one sustained submaximal run (e.g. a tempo run held at constant pace): the short
+      durations are not all-out, which tilts the line and inflates CS.
+    Envelope points are nested (the best 3 min sits inside the best 5 min of the same run),
+    so the OLS standard error is inflated by sqrt(points / sessions).
     """
+    rejected = []
     for window_days in windows:
         w = mm[(mm["date"] > (as_of - timedelta(days=window_days)).isoformat()) & (mm["date"] <= as_of.isoformat())]
         w = w[w["duration_s"].isin(CS_DURATIONS)].dropna(subset=[col])
@@ -73,22 +89,68 @@ def critical_speed(mm: pd.DataFrame, as_of: date, max_hr: float | None = None, c
         if w.empty:
             continue
         env = w.loc[w.groupby("duration_s")[col].idxmax()]
-        if len(env) >= 4:
-            break
-    else:
+        if len(env) < 4:
+            continue
+        t = env["duration_s"].to_numpy(float)
+        d = (env[col] * env["duration_s"]).to_numpy(float)
+        beta, se, r2 = _linfit(t, d)
+        cs, dprime = beta[1], beta[0]
+        sessions = env["activity_id"].nunique()
+        if cs <= 0 or dprime < 0:
+            rejected.append({"window_days": window_days, "cs": float(cs), "dprime": float(dprime), "why": ["negative D' (efforts not all-out)"]})
+            continue
+        if check:
+            why = []
+            if sessions < 2:
+                why.append("one session only")
+            if t.max() < MIN_LONGEST_S:
+                why.append(f"longest effort {int(t.max())} s")
+            if dprime_range and not dprime_range[0] * cs <= dprime <= dprime_range[1] * cs:
+                why.append(f"D' {dprime:.0f} m outside {dprime_range[0] * cs:.0f}-{dprime_range[1] * cs:.0f} m")
+            if why:
+                rejected.append({"window_days": window_days, "cs": float(cs), "dprime": float(dprime), "why": why})
+                continue
+        se_cs = se[1] * np.sqrt(len(env) / max(1, sessions))
+        return {
+            "cs": cs, "cs_lo": max(cs - 1.96 * se_cs, 0.85 * cs), "cs_hi": cs + 1.96 * se_cs,
+            "dprime": dprime, "r2": r2, "n": len(env), "sessions": int(sessions), "window_days": window_days, "rejected": rejected,
+            "envelope": [{"duration_s": int(r.duration_s), "value": float(getattr(r, col)), "activity_id": int(r.activity_id), "date": r.date}
+                         for r in env.itertuples()],
+        }
+    return {"cs": None, "rejected": rejected} if rejected else None
+
+
+def implied_cs(dist: float, time_s: float, dprime: float, e: float) -> float:
+    """The critical speed that makes the performance model reproduce a race exactly (bisection)."""
+    lo, hi = 1.0, 8.0
+    for _ in range(50):
+        mid = (lo + hi) / 2
+        if race_time(dist, mid, dprime, e) > time_s:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
+def cs_from_races(ev: pd.DataFrame, as_of: date, dprime: float | None = None,
+                  e: float = 0.055, window_days: int = 180) -> dict | None:
+    """Race-anchored CS: the best CS implied by recent races and tests (a real performance,
+    hence a conservative floor). Efforts from 10 min up to a half marathon count; longer ones
+    depend more on endurance than on CS. Without a known D', D' = DPRIME_PRIOR_S seconds at race pace."""
+    if ev is None or ev.empty:
         return None
-    t = env["duration_s"].to_numpy(float)
-    d = (env[col] * env["duration_s"]).to_numpy(float)  # metres (or joules/kg-free for power: W*s)
-    beta, se, r2 = _linfit(t, d)
-    cs, dprime = beta[1], beta[0]
-    if cs <= 0 or dprime < 0:
+    w = ev[(ev["date"] > (as_of - timedelta(days=window_days)).isoformat()) & (ev["date"] <= as_of.isoformat())]
+    # from 2.5 km (and >= 10 min) up to a half marathon, whatever the athlete's level
+    w = w[w["kind"].isin(["race", "test"]) & (w["time_s"] >= 600) & w["distance_m"].between(2500, 22000)]
+    if w.empty:
         return None
-    return {
-        "cs": cs, "cs_lo": cs - 1.96 * se[1], "cs_hi": cs + 1.96 * se[1],
-        "dprime": dprime, "r2": r2, "n": len(env), "window_days": window_days,
-        "envelope": [{"duration_s": int(r.duration_s), "value": float(getattr(r, col)), "activity_id": int(r.activity_id), "date": r.date}
-                     for r in env.itertuples()],
-    }
+    best = None
+    for r in w.itertuples():
+        c = implied_cs(float(r.distance_m), float(r.time_s), dprime or DPRIME_PRIOR_S * float(r.distance_m) / float(r.time_s), e)
+        if best is None or c > best["cs"]:
+            best = {"cs": c, "activity_id": int(r.activity_id), "date": r.date, "distance_m": float(r.distance_m), "time_s": float(r.time_s)}
+    best["n"] = len(w)
+    return best
 
 
 # ---------------------------------------------------------------- HR vs speed
@@ -100,6 +162,8 @@ def hr_speed(seg: pd.DataFrame, as_of: date, window_days: int = 60) -> dict | No
         return None
     x, y = w["gap_mps"].to_numpy(), w["hr"].to_numpy()
     beta, se, r2, keep = _robust_linfit(x, y)
+    if beta[1] <= 0 or beta[1] - 1.96 * se[1] <= 0:
+        return None  # HR does not rise with speed in this window: no usable relation
     # bootstrap for prediction bands
     boots = []
     idx = np.flatnonzero(keep)
@@ -124,7 +188,7 @@ def speed_at(fit: dict, hr: float) -> tuple[float, float, float]:
 def lt2_hr_direct(seg: pd.DataFrame, cs: float, as_of: date, window_days: int = 120) -> dict | None:
     """Median HR (second half of each window) of steady segments run at 95-103% of CS."""
     w = seg[(seg["date"] > (as_of - timedelta(days=window_days)).isoformat()) & (seg["date"] <= as_of.isoformat())]
-    w = w[w["gap_mps"].between(0.95 * cs, 1.03 * cs) & (w["grade"].abs() < 0.04)]
+    w = w[w["gap_mps"].between(0.95 * cs, 1.03 * cs) & (w["grade"].abs() < 0.04)].dropna(subset=["hr"])
     if len(w) < 3:
         return None
     hr = w["hr"].to_numpy()
@@ -200,8 +264,8 @@ def zones(cs: float, hrfit: dict | None, aet_hr: float | None) -> list[dict]:
 def pace_str(mps: float | None) -> str:
     if not mps or mps <= 0 or np.isnan(mps):
         return ""
-    s = 1000 / mps
-    return f"{int(s // 60)}:{int(round(s % 60)):02d}"
+    s = int(round(1000 / mps))
+    return f"{s // 60}:{s % 60:02d}"
 
 
 def detail(d: dict) -> str:
@@ -213,24 +277,54 @@ def detail(d: dict) -> str:
 RACES = {"5k": 5000.0, "10k": 10000.0, "half": 21097.5, "marathon": 42195.0}
 T_CS = 1800.0  # beyond ~30 min, pace falls below CS (CS is sustainable ~30-40 min)
 
+# Population priors, used only until the athlete's own races say otherwise.
+E_PRIOR = 0.055            # fade per ln-unit of time beyond 30 min (marathon ~ 90% of CS)
+E_MARATHON_FACTOR = 1.25   # the marathon fades faster than the half (glycogen): prior ratio of their E
+E_BOUNDS = (0.03, 0.12)
+E_RATIO_MAX = 1.6    # physiological range of E (half at ~96-99% of CS .. very poor durability)
+# Hard physiological ceilings as a fraction of CS (no runner races a marathon above ~93% of CS).
+CAP_FRAC = {"half": 0.99, "marathon": 0.94}
 
-def endurance_coeff(rf: pd.DataFrame, as_of: date, base: float | None = None) -> tuple[float, float, float, int]:
-    """Endurance (fatigue) coefficient E, personalised by durability.
 
-    Base E = 0.055 per ln-unit of time beyond 30 min, which puts the marathon at
-    ~90% of CS, the middle of the 85-93% range reported for trained runners. Low
-    decoupling on recent long runs (>= 90 min) lowers E (better durability); high
-    decoupling raises it. Returns (E, E_low, E_high, n_runs).
+def speed_cap(name: str, cs: float, dprime: float) -> float:
+    """Fastest physiologically credible average speed for a race distance."""
+    if name in CAP_FRAC:
+        return CAP_FRAC[name] * cs
+    t = RACES[name] / cs
+    return cs + max(dprime, 0.0) / t * 1.15  # 5k/10k: CS + D'/t with a margin for a large D'
+
+
+def endurance_coeff(rf: pd.DataFrame, as_of: date, e_races: dict | None = None) -> dict:
+    """Endurance (fade) coefficient E per long distance.
+
+    From the athlete's own half/marathon races when available (computed only from races
+    *before* `as_of`, so backtests stay honest). A missing distance is derived from the other
+    with the population ratio. With no races at all, the population prior is shifted by
+    durability (decoupling of recent long runs), and only towards the slow side when data are thin.
+    Returns {"half": E, "marathon": E, "source": str, "n": int}.
     """
+    e_races = e_races or {}
+    h, m = e_races.get("half"), e_races.get("marathon")
+    if h is not None or m is not None:
+        h = h if h is not None else m / E_MARATHON_FACTOR
+        m = m if m is not None else h * E_MARATHON_FACTOR
+        h, m = (float(np.clip(x, *E_BOUNDS)) for x in (h, m))
+        # keep the two coherent (marathon fades 1.0-1.6x the half), always fixing the faster one
+        if m > E_RATIO_MAX * h:
+            h = m / E_RATIO_MAX
+        if m < h:
+            m = h
+        return {"half": h, "marathon": m, "source": "races", "n": int(e_races.get("n", 0))}
     w = rf[(rf["date"] > (as_of - timedelta(days=90)).isoformat()) & (rf["date"] <= as_of.isoformat())]
     w = w.dropna(subset=["decoupling_pct"])
     w = w[(w["dec_dur_s"] >= 5400) & (w["gap_cv"] < 0.12)]
-    e = base or 0.055
-    if len(w) >= 2:
+    e = E_PRIOR
+    if len(w) >= 3:
         dec = float(w["decoupling_pct"].clip(-2, 12).median())
-        # durability shifts E around its base (from your races when available): +/-0.003 per % decoupling vs 3.3%
-        e = float(np.clip((base or 0.055) + 0.003 * (dec - 3.3), 0.030, 0.090))
-    return e, max(0.035, e - 0.012), e + 0.012, len(w)
+        e = float(np.clip(E_PRIOR + 0.003 * (dec - 3.3), 0.040, 0.090))
+    else:
+        e = E_PRIOR + 0.005  # thin data: lean conservative
+    return {"half": e, "marathon": e * E_MARATHON_FACTOR, "source": "prior+durability" if len(w) >= 3 else "prior", "n": len(w)}
 
 
 def speed_for_duration(t: float, cs: float, dprime: float, e: float) -> float:
@@ -248,37 +342,73 @@ def race_time(dist: float, cs: float, dprime: float, e: float) -> float:
     return float(t)
 
 
-def race_predictions(cs: dict, rf: pd.DataFrame, as_of: date, e_base: float | None = None) -> dict:
-    e, e_lo, e_hi, n = endurance_coeff(rf, as_of, e_base)
+def _e_for(name: str, ec: dict) -> float:
+    return ec["marathon"] if name == "marathon" else ec["half"]
+
+
+def race_predictions(cs: dict, rf: pd.DataFrame, as_of: date, e_races: dict | None = None) -> dict:
+    ec = endurance_coeff(rf, as_of, e_races)
     out = {}
     for name, dist in RACES.items():
+        e = _e_for(name, ec)
         mid = race_time(dist, cs["cs"], cs["dprime"], e)
-        fast = race_time(dist, cs["cs_hi"], cs["dprime"], e_lo)
-        slow = race_time(dist, cs["cs_lo"], cs["dprime"], e_hi)
+        fast = race_time(dist, cs["cs_hi"], cs["dprime"], max(0.02, e - 0.012))
+        slow = race_time(dist, cs["cs_lo"], cs["dprime"], e + 0.012)
         out[name] = {"t": mid, "lo": fast, "hi": slow}
-    out["_e"] = {"e": e, "n": n}
+    out["_e"] = ec
     return out
 
 
 # Average race HR as a fraction of max HR for trained runners (race-HR literature;
-# e.g. 5K ~95-97%, 10K ~92-94%, half ~88-91%, marathon ~84-88%).
+# e.g. 5K ~95-97%, 10K ~92-94%, half ~88-91%, marathon ~84-88%). Population prior only.
 RACE_HR_FRAC = {"5k": (0.955, 0.94, 0.97), "10k": (0.925, 0.91, 0.94), "half": (0.895, 0.88, 0.91), "marathon": (0.855, 0.84, 0.875)}
 
 
-def race_predictions_hr(hrfit: dict, max_hr: float, rf: pd.DataFrame, as_of: date) -> dict:
+def personal_hr_fractions(races: pd.DataFrame, max_hr: float, prior_n: float = 2.0) -> dict:
+    """Race HR fractions adapted to the athlete.
+
+    `races` holds the athlete's past races (dist_key, avg_hr already heat-corrected). Their average
+    offset from the population prior shifts every distance (shrunk towards 0 with `prior_n` pseudo-races);
+    distances the athlete has raced are pulled further towards their own value. Returns
+    {name: (frac, frac_low, frac_high, n_own)}."""
+    out = {}
+    own = {}
+    if races is not None and len(races) and max_hr:
+        for r in races.itertuples():
+            if r.dist_key in RACE_HR_FRAC and r.avg_hr and not pd.isna(r.avg_hr):
+                own.setdefault(r.dist_key, []).append(float(r.avg_hr) / max_hr)
+    diffs = [v - RACE_HR_FRAC[k][0] for k, vs in own.items() for v in vs]
+    n_all = len(diffs)
+    offset = float(np.mean(diffs)) * n_all / (n_all + prior_n) if n_all else 0.0
+    for name, (f, flo, fhi) in RACE_HR_FRAC.items():
+        base = f + offset
+        vs = own.get(name, [])
+        frac = (sum(vs) + prior_n * base) / (len(vs) + prior_n) if vs else base
+        half_w = (fhi - flo) / 2
+        out[name] = (frac, frac - half_w, frac + half_w, len(vs))
+    return out
+
+
+def race_predictions_hr(hrfit: dict, max_hr: float, rf: pd.DataFrame, as_of: date, fractions: dict | None = None) -> dict:
     """Physiological model: race-specific HR fraction of max HR, mapped to pace via the
     personal HR-speed relation. For the half and marathon, the HR-speed relation (fresh
     segments) is corrected for cardiac drift: at even pace, average race HR sits about half
-    of your typical long-run drift above the fresh value."""
+    of your typical long-run drift above the fresh value. Fractions come from
+    `personal_hr_fractions` when given (adapted to the athlete), else the population prior."""
     w = rf[(rf["date"] > (as_of - timedelta(days=90)).isoformat()) & (rf["date"] <= as_of.isoformat()) & (rf["dec_dur_s"] >= 5400)]
     drift = float(w["hr_drift_pct"].clip(0, 15).median()) if len(w) >= 2 else 5.0
+    fr = fractions or {k: (*v, 0) for k, v in RACE_HR_FRAC.items()}
     out = {}
     for name, dist in RACES.items():
-        frac, flo, fhi = RACE_HR_FRAC[name]
+        frac, flo, fhi, _n = fr[name]
         corr = 1 + (drift / 100) / 2 if name in ("half", "marathon") else 1.0
-        t = {k: dist / speed_at(hrfit, f * max_hr / corr)[0] for k, f in (("t", frac), ("lo", fhi), ("hi", flo))}
+        t = {}
+        for k, f in (("t", frac), ("lo", fhi), ("hi", flo)):
+            v = speed_at(hrfit, f * max_hr / corr)[0]
+            t[k] = dist / v if v and np.isfinite(v) and v > 0.5 else float("nan")  # nonsense fit -> no prediction
         out[name] = t
     out["_drift"] = drift
+    out["_frac"] = {k: v[0] for k, v in fr.items()}
     return out
 
 

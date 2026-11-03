@@ -11,11 +11,13 @@ export const DOCS_IT: Record<string, Partial<MetricDoc>> = {
       "Il flusso FIT a 1 Hz di ogni corsa viene convertito in velocità corretta per la pendenza (GAP) con il modello di costo energetico di Minetti, così le salite non falsano lo sforzo.",
       "Per ogni corsa si trova la miglior media mobile della GAP su 3, 4, 5, 7, 10, 12, 15 e 20 minuti (la curva dei migliori sforzi).",
       "Contano solo gli sforzi massimali: FC media ≥ 88% della tua FC max (85% per 3–5 min). Ripetute controllate porterebbero la CS verso il basso.",
-      "Negli ultimi 90 giorni (estesi a 120 e poi 180 se ci sono meno di 4 durate valide), il miglior sforzo valido per ogni durata forma l'inviluppo.",
+      "Negli ultimi 90 giorni (estesi a 120 e poi 180 se ci sono meno di 4 durate valide o il calcolo non è plausibile, vedi sotto), il miglior sforzo valido per ogni durata forma l'inviluppo.",
       "Si adatta una retta sui punti (tempo, distanza) dell'inviluppo: la pendenza è la CS, l'intercetta è D′.",
+      "Controlli di plausibilità: l'inviluppo deve venire da almeno due sedute, arrivare ad almeno 10 minuti e dare un D′ pari a 15–105 secondi alla CS (circa 60–400 m per chi corre a 4:20/km). Un D′ minuscolo significa che l'inviluppo è una sola corsa sostenuta ma non a tutta (una tempo run a passo costante), che gonfia la CS; allora la finestra si allarga.",
+      "Verifica con le gare: la CS non può superare quella implicita nella tua gara o test migliore dell'ultimo anno di oltre il 4%, più lo 0,5% per ogni mese trascorso da quella gara (fino al 10%). Senza alcun calcolo plausibile, la CS è quella implicita nella tua gara recente migliore (prudente), e Allenamenti suggerisce il test che la sistema.",
     ],
     formula: "distanza = CS × t + D′",
-    confidence: "Banda al 95% dall'errore standard della pendenza. Più affidabile quando l'inviluppo include uno sforzo duro di 15–20 minuti (una gara o un test).",
+    confidence: "Banda al 95% dall'errore standard della pendenza, allargata perché i punti dello stesso allenamento non sono indipendenti. Più affidabile quando l'inviluppo include uno sforzo duro di 15–20 minuti (una gara o un test).",
     garmin: "Garmin non riporta la CS. Il suo 'passo alla soglia del lattato' riguarda la stessa fisiologia.",
   },
   dprime: {
@@ -155,11 +157,12 @@ export const DOCS_IT: Record<string, Partial<MetricDoc>> = {
     represents:
       "Il tempo che la tua fisiologia attuale permette su un percorso piatto in buone condizioni, con passo regolare e buon rifornimento. È una lettura della forma, non una promessa: stato di allenamento, scarico, meteo e gestione della gara decidono il giorno.",
     computed: [
-      "Si combinano due modelli indipendenti.",
-      "Modello di prestazione (CS/D′). Fino a ~30 min, v = CS + D′/t. Oltre, la velocità scende sotto la CS in modo log-lineare: v = CS × (1 − E × ln(t / 30 min)) + D′/t. E, il coefficiente di resistenza, è personalizzato dalla mediana del decoupling dei tuoi lunghi (≥ 90 min, ultimi 90 giorni): 0% dà E ≈ 0,045, 5% dà ≈ 0,060. Ogni distanza si risolve per iterazione, t = distanza / v(t).",
-      "Modello fisiologico (FC). I runner allenati gareggiano a una tipica frazione media della FC max: 5 km ~95,5%, 10 km ~92,5%, mezza ~89,5%, maratona ~85,5%. Quella FC viene convertita in passo con la tua relazione FC-velocità dai segmenti costanti. Per mezza e maratona si corregge per la deriva cardiaca, usando metà della tua deriva tipica nei lunghi.",
-      "Media di Pulse: il modello di prestazione conosce solo gli sforzi massimali che hai davvero corso. Quando lo sforzo valido più lungo è sotto i 15 min pesa il 25% (altrimenti il 50%), il modello fisiologico il resto.",
-      "La banda copre le bande di entrambi i modelli (banda CS al 95% con E ± 0,012; frazioni di FC gara ± ~1,5% della max).",
+      "Si combinano due modelli indipendenti, ed entrambi vengono verificati sulle tue gare.",
+      "Modello di prestazione (CS/D′). Fino a ~30 min, v = CS + D′/t. Oltre, la velocità scende sotto la CS in modo log-lineare: v = CS × (1 − E × ln(t / 30 min)) + D′/t. E, il coefficiente di resistenza, si calibra separatamente per mezza e maratona dalle tue gare passate (solo quelle prima della data della previsione). Una distanza mancante usa il rapporto di popolazione (E maratona = 1,25 × E mezza), e le due restano coerenti (E maratona tra 1 e 1,6 × E mezza, correggendo sempre verso il più lento); senza gare, un valore di popolazione corretto dal decoupling dei tuoi lunghi.",
+      "Modello fisiologico (FC). La frazione media della FC max tenuta in gara parte dai valori di popolazione (5 km ~95,5%, 10 km ~92,5%, mezza ~89,5%, maratona ~85,5%) e si sposta verso quelle che hai davvero tenuto nelle tue gare (corrette per il caldo), con più peso al valore di popolazione quando le gare sono poche. Quella FC diventa passo con la tua relazione FC-velocità, corretta per la deriva cardiaca su mezza e maratona.",
+      "Limiti fisiologici: una previsione più veloce del 94% della CS in maratona, del 99% in mezza o di CS + D′/t (con un margine del 15%) su 5 e 10 km è impossibile: un modello che la supera fino al 3% viene fermato al limite e pesa meno; oltre, viene escluso.",
+      "Ogni modello si corregge con il proprio errore mediano sulle tue gare passate (solo in un verso: un modello troppo ottimista viene rallentato; uno che sembra troppo lento non viene accelerato). I modelli pesano in base al loro errore passato.",
+      "Prudente per scelta: con poche gare per verificare, senza un calcolo plausibile della velocità critica o senza una maratona nello storico, il tempo mostrato si sposta verso il lato lento della banda. Man mano che arrivano dati torna verso il centro.",
     ],
     confidence:
       "I due modelli divergono di più quando alla CS manca un recente sforzo a tutta di 15–20 min. Una gara di 10 km o uno sforzo duro di 20 minuti li riconcilia e restringe la banda. La guida FC mostra la frequenza attesa al passo previsto, a inizio e a fine gara.",
@@ -220,7 +223,8 @@ export const DOCS_IT: Record<string, Partial<MetricDoc>> = {
     computed: [
       "Le gare vengono riconosciute in automatico: distanza standard (±2,5%), corsa continua a passo regolare con FC da gara; contano anche l'etichetta gara di Garmin e i nomi tipici. Puoi correggere qualsiasi attività.",
       "Per ogni gara, la previsione calcolata da Pulse nella settimana precedente viene riportata alla distanza esatta corsa (Riegel, esponente 1,06) e confrontata col risultato.",
-      "Le gare riconosciute contano anche come sforzi massimali per la velocità critica, e le tue mezze e maratone calibrano il coefficiente di resistenza.",
+      "Nessuno sguardo al futuro: FC max, coefficiente di resistenza, frazioni di FC gara e correzione di ogni modello a una data usano solo gare e corse precedenti. (La correzione per il caldo è ancora stimata su tutto lo storico.)",
+      "Le gare riconosciute contano anche come sforzi massimali per la velocità critica, e le tue mezze e maratone calibrano il coefficiente di resistenza per le previsioni successive.",
     ],
     formula: "errore % = (previsto − reale) / reale × 100",
     confidence: "Poche gare; una gara non corsa a tutta può falsare il quadro, quindi segnala come 'Non gara'.",

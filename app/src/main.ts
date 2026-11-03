@@ -12,14 +12,15 @@ type Row = Record<string, any>;
 // ---------------------------------------------------------------- formatting
 const pace = (mps?: number | null) => {
   if (!mps || mps <= 0) return "–";
-  const s = 1000 / mps;
-  return `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+  const s = Math.round(1000 / mps);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 const paceS = (s?: number | null) => (s ? pace(1000 / s) : "–");
 const minkm = (mps?: number | null) => (mps ? 1000 / mps / 60 : null);
 const hms = (s?: number | null) => {
   if (!s) return "–";
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = Math.round(s % 60);
+  s = Math.round(s);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${m}:${String(x).padStart(2, "0")}`;
 };
 const num = (v: any, d = 0) => (v == null || Number.isNaN(v) ? "–" : Number(v).toFixed(d));
@@ -1304,11 +1305,25 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
     const list = W.filter((w) => !metric || (w.targets ?? []).includes(metric)).sort((a, b) => b.rank[`rank_${goal}`] - a.rank[`rank_${goal}`]);
     const intenLabel: Record<string, string> = { max: "maximal", hard: "hard", moderate: "moderate", easy: "easy", rest: "rest" };
     const okToday = (w: Row) => !(fatigued && (w.intensity === "max" || w.intensity === "hard" || w.intensity === "moderate"));
+    const gapRow = (d.state as Row[]).find((x) => x.key === "gaps");
+    let GAPS: Row[] = [];
+    try { GAPS = gapRow?.detail ? JSON.parse(gapRow.detail) : []; } catch { GAPS = []; }
+    const SEV: Record<string, [string, string]> = { high: ["important", "bad"], medium: ["useful", "warn"], low: ["optional", "good"] };
+    const wName = (id: string) => { const w = W.find((x) => x.id === id); return w ? tr(w.name) : id; };
+    const gapsCard = `<div class="section-title">${t("What is missing for reliable estimates")}</div>
+      <div class="card gaps">${GAPS.length ? `<div class="gap-note">${t("Until these gaps are filled, predictions lean to the slow side on purpose.")}</div>` +
+        GAPS.map((g) => `<div class="gap">
+          <div class="gap-head"><span class="flag ${SEV[g.severity]?.[1] ?? "warn"}">${t(SEV[g.severity]?.[0] ?? g.severity)}</span><b>${tr(g.title)}</b></div>
+          <div class="gap-why">${tr(g.why)}</div>
+          ${(g.actions ?? []).length ? `<div class="gap-act">${t("Fill it with")}: ${(g.actions as string[]).filter((a) => W.some((x) => x.id === a)).map((a) => `<span class="chip click" data-w="${a}">${wName(a)} ›</span>`).join(" ")}</div>` : ""}
+          <div class="gap-verify">${t("How to verify")}: ${tr(g.verify)}</div></div>`).join("")
+        : `<div class="gap-note">${t("Nothing important is missing: your estimates rest on enough data.")}</div>`}</div>`;
     el.innerHTML = `${header("Trainings", "Workouts personalised from your models: to refine the estimates, or to move load and performance where you want")}
       <div class="card today ${fatigued ? "warn" : "good"}">
         <div><b>${t("Today")}</b> · ${t("recovery")} ${num(st.recovery)} · ${t("yesterday's load")} ${num(st.load_prev)} · ${t("Form (TSB)")} ${st.tsb > 0 ? "+" : ""}${num(st.tsb)} · ACWR ${num(st.acwr, 2)}</div>
         <div class="today-msg">${fatigued ? t("Body or legs still carrying load: hard and calibration sessions are ranked down today. Pick an easy option, then come back for the tests.") : t("Recovered: a good day for a calibration test or a quality session.")}</div>
       </div>
+      ${metric ? "" : gapsCard}
       <div class="goals">${GOALS.map(([g, l]) => `<span data-goal="${g}" class="${g === goal && !metric ? "on" : ""}">${t(l)}</span>`).join("")}
         ${metric ? `<span class="on">${t("For")}: ${t(CONF_NAME[metric] ?? metric)} ✕</span>` : ""}</div>
 
@@ -1319,6 +1334,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
             <div class="wtop"><span class="tag ${w.category}">${t(w.category)}</span><span class="tag inten-${w.intensity}">${t(intenLabel[w.intensity])}</span>
               ${okToday(w) ? `<span class="flag good">${t("fits today")}</span>` : `<span class="flag warn">${t("better when recovered")}</span>`}</div>
             <h3 class="wname">${tr(w.name)}</h3><p class="wpurpose">${tr(w.purpose)}</p>
+            ${(w.fills ?? []).length ? `<div class="wfills">${t("fills")}: ${(w.fills as string[]).map((id) => tr(GAPS.find((g) => g.id === id)?.title ?? id)).join(" · ")}</div>` : ""}
             <div class="chips"><span class="chip">${hms(w.dur_s)}</span><span class="chip">${(w.dist_m / 1000).toFixed(1)} km</span>
               <span class="chip">${t("load")} <b>${num(w.load)}</b></span><span class="chip">${t("form tomorrow")} <b>${w.tsb_tomorrow > 0 ? "+" : ""}${num(w.tsb_tomorrow)}</b></span>
               ${(w.targets ?? []).filter((m: string) => CONF[m]).map((m: string) => `<span class="chip">${t(CONF_NAME[m] ?? m)} ${confBadge(m).replace(/ ›/, "")}</span>`).join("")}</div>

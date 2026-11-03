@@ -11,6 +11,7 @@ import pandas as pd
 
 from ..paths import DB_PATH
 from . import dfa as D
+from . import events
 from . import features as F
 from . import models as M
 
@@ -124,8 +125,45 @@ def _put(rows: list, d: str, metric: str, value, lo=None, hi=None, n=None, metho
     rows.append((d, metric, float(value), None if lo is None else float(lo), None if hi is None else float(hi), n, method, det))
 
 
+def resolve_cs(mm: pd.DataFrame, d: date, max_hr: float | None, race_ids: set | None, ev: pd.DataFrame | None,
+               e_half: float | None = None) -> dict | None:
+    """Critical speed for date d: the plausible mean-max fit when there is one, checked against (and
+    capped by) what recent races imply; otherwise the race-anchored value. Conservative by design:
+    without convincing maximal efforts, CS comes from real performances, not from training sessions."""
+    fit = M.critical_speed(mm, d, max_hr, race_ids=race_ids)
+    rejected = (fit or {}).get("rejected", [])
+    if fit is not None and fit.get("cs") is None:
+        fit = None
+    prior_dp = fit["dprime"] if fit else None
+    rc = M.cs_from_races(ev, d, dprime=prior_dp, e=e_half or M.E_PRIOR)
+    if fit:
+        fit["source"] = "fit"
+        # Cap by the last year of races; the allowed margin grows with the age of the race.
+        best_cap = None
+        anchor = M.cs_from_races(ev, d, dprime=prior_dp, e=e_half or M.E_PRIOR, window_days=365)
+        fit["anchored"] = bool(anchor)
+        if anchor:
+            months = (d - date.fromisoformat(anchor["date"])).days / 30.4
+            margin = min(M.CS_RACE_MARGIN_MAX, M.CS_RACE_MARGIN + M.CS_RACE_MARGIN_PER_MONTH * months)
+            best_cap = anchor["cs"] * margin
+        if best_cap and fit["cs"] > best_cap:
+            rc = anchor
+            k = best_cap / fit["cs"]
+            fit.update(cs=fit["cs"] * k, cs_lo=fit["cs_lo"] * k, cs_hi=min(fit["cs_hi"] * k, fit["cs"] * k * 1.02), source="fit capped by races",
+                       race=rc)
+        return fit
+    if rc:
+        return {"cs": rc["cs"], "cs_lo": rc["cs"] * 0.97, "cs_hi": rc["cs"] * 1.02, "dprime": M.DPRIME_PRIOR_S * rc["cs"], "r2": None, "n": rc["n"], "sessions": rc["n"],
+                "window_days": 180, "envelope": [], "rejected": rejected, "source": "races", "race": rc}
+    return None
+
+
+def _scale(dist_m: float, key: str) -> float:
+    return (dist_m / M.RACES[key]) ** 1.06
+
+
 def compute_estimates(con: sqlite3.Connection, step_days: int = 7, heat: dict | None = None, race_ids: set | None = None,
-                      e_base: float | None = None) -> int:
+                      er: pd.DataFrame | None = None, ev: pd.DataFrame | None = None) -> int:
     mm = pd.read_sql("SELECT * FROM run_mean_max", con)
     seg = pd.read_sql("SELECT s.*, a.temp_c, a.dew_c FROM run_segments s LEFT JOIN activities a USING(activity_id)", con)
     rf = pd.read_sql("SELECT f.*, a.temp_c, a.dew_c FROM run_features f LEFT JOIN activities a USING(activity_id)", con)
@@ -140,8 +178,19 @@ def compute_estimates(con: sqlite3.Connection, step_days: int = 7, heat: dict | 
     meta = pd.read_sql("SELECT a.date, m.* FROM fit_meta m JOIN activities a USING(activity_id) ORDER BY a.date", con)
     if mm.empty:
         return 0
-    max_hr = observed_max_hr(con)
+    _MAXHR_CACHE.clear()
+    max_hr_today = observed_max_hr(con)
     ref_hr = reference_hr(rf)
+    if ev is None:
+        try:
+            ev = pd.read_sql("SELECT * FROM events", con)
+        except Exception:
+            ev = pd.DataFrame(columns=["activity_id", "date", "kind", "dist_key", "distance_m", "time_s", "avg_hr"])
+    temps = pd.read_sql("SELECT activity_id, temp_c, dew_c FROM activities", con)
+    races = ev[(ev["kind"] == "race") & ev["dist_key"].notna()].merge(temps, on="activity_id", how="left") if len(ev) else ev
+    if heat and len(races):
+        races = races.assign(avg_hr=races["avg_hr"] - [M.heat_offset(heat, t, dw) for t, dw in zip(races["temp_c"], races["dew_c"])])
+    raw_preds: dict[str, dict] = {}  # date -> {"cs": {name: t}, "hr": {name: t}} (uncorrected, for honest bias learning)
     first = date.fromisoformat(mm["date"].min()) + timedelta(days=42)
     today = date.today()
     days = []
@@ -152,32 +201,111 @@ def compute_estimates(con: sqlite3.Connection, step_days: int = 7, heat: dict | 
     rows: list = []
     for d in sorted(days):
         ds = d.isoformat()
-        cs = M.critical_speed(mm, d, max_hr, race_ids=race_ids)
+        max_hr = observed_max_hr(con, d)  # None before there are 5 runs: no HR model then (no look-ahead)
+        e_r = events.e_races_as_of(er, ds)
+        cs = resolve_cs(mm, d, max_hr, race_ids, ev, e_r.get("half"))
         hrfit = M.hr_speed(seg, d)
         aet = M.aerobic_threshold(rf, d)
         if cs:
-            _put(rows, ds, "cs_mps", cs["cs"], cs["cs_lo"], cs["cs_hi"], cs["n"], f"CS 2-param, maximal efforts 3-20 min, {cs['window_days']}d", M.detail(cs))
-            _put(rows, ds, "dprime_m", cs["dprime"], n=cs["n"], method="D' from same fit")
-        pa = M.race_predictions(cs, rf, d, e_base) if cs else None
-        pb = M.race_predictions_hr(hrfit, max_hr, rf, d) if hrfit and max_hr else None
+            src = {"fit": f"CS 2-param, maximal efforts 3-20 min, {cs['window_days']}d",
+                   "fit capped by races": "CS 2-param fit, capped at what your recent races support",
+                   "races": "CS implied by your best recent race/test (no plausible maximal-effort fit)"}[cs["source"]]
+            _put(rows, ds, "cs_mps", cs["cs"], cs["cs_lo"], cs["cs_hi"], cs["n"], src, M.detail(cs))
+            _put(rows, ds, "dprime_m", cs["dprime"], n=cs["n"], method="D' from same fit" if cs["source"] != "races" else "D' prior (no plausible fit)")
+        pa = M.race_predictions(cs, rf, d, e_r) if cs else None
+        prior_races = races[races["date"] < ds] if len(races) else races
+        fracs = M.personal_hr_fractions(prior_races, max_hr) if max_hr else None
+        pb = M.race_predictions_hr(hrfit, max_hr, rf, d, fracs) if hrfit and max_hr else None
+        meta_e = pa.pop("_e") if pa else None
+        drift = pb.pop("_drift") if pb else None
+        frac_used = pb.pop("_frac") if pb else None
+        raw_preds[ds] = {"cs": {k: v["t"] for k, v in (pa or {}).items()}, "hr": {k: v["t"] for k, v in (pb or {}).items()}}
         if pa:
-            meta_e = pa.pop("_e")
             for name, pr in pa.items():
                 _put(rows, ds, f"pred_cs_{name}_s", pr["t"], pr["lo"], pr["hi"], cs["n"],
-                     f"Performance model: CS/D' + endurance coeff E={meta_e['e']:.3f} ({meta_e['n']} long runs)")
+                     f"Performance model: CS/D' + endurance E={M._e_for(name, meta_e):.3f} ({meta_e['source']})")
         if pb:
-            drift = pb.pop("_drift")
             for name, pr in pb.items():
-                _put(rows, ds, f"pred_hr_{name}_s", pr["t"], pr["lo"], pr["hi"], hrfit["n"],
-                     f"Physiological model: race HR fraction of max {max_hr:.0f} via HR-speed fit, drift {drift:.1f}%")
-        if pa and pb:
-            # Blend: the performance model is only as good as the maximal efforts behind it.
-            longest = max(e["duration_s"] for e in cs["envelope"])
-            wa = 0.5 if longest >= 900 else 0.25
-            for name in pa:
-                a, b = pa[name], pb[name]
-                _put(rows, ds, f"pred_{name}_s", wa * a["t"] + (1 - wa) * b["t"], min(a["lo"], b["lo"]), max(a["hi"], b["hi"]), None,
-                     f"Pulse blend: {wa:.0%} performance (CS/D') + {1 - wa:.0%} physiological (HR) model")
+                _put(rows, ds, f"pred_hr_{name}_s", pr["t"] if np.isfinite(pr["t"]) and pr["t"] > 0 else None, pr["lo"], pr["hi"], hrfit["n"],
+                     f"Physiological model: race HR {frac_used[name]:.3f} of max {max_hr:.0f} via HR-speed fit, drift {drift:.1f}%")
+        if pa or pb:
+            # Learn each model's bias and error only from races before today, using predictions made before each race.
+            errs = {"cs": [], "hr": []}
+            for r in (prior_races.itertuples() if len(prior_races) else []):
+                before = [k for k in raw_preds if k < r.date]
+                if not before or pd.isna(r.time_s) or r.time_s <= 0 or pd.isna(r.distance_m):
+                    continue
+                p = raw_preds[max(before)]
+                for m in ("cs", "hr"):
+                    t = p[m].get(r.dist_key)
+                    if t and np.isfinite(t) and t > 0:
+                        errs[m].append((r.dist_key, float(np.log(t * _scale(r.distance_m, r.dist_key) / r.time_s))))
+            for name in M.RACES:
+                parts, info, fallback = [], {}, None
+                for m, pr in (("cs", (pa or {}).get(name)), ("hr", (pb or {}).get(name))):
+                    if not pr or not np.isfinite(pr["t"]) or pr["t"] <= 0:
+                        continue
+                    pr = {"t": pr["t"], "lo": pr["lo"] if np.isfinite(pr["lo"] or np.nan) and pr["lo"] > 0 else pr["t"],
+                          "hi": pr["hi"] if np.isfinite(pr["hi"] or np.nan) and pr["hi"] > pr["t"] else pr["t"] * 1.05}
+                    same = [e for k, e in errs[m] if k == name]
+                    allr = [e for _, e in errs[m]]
+                    # Learned bias, shrunk towards 0 (fewer races -> less correction). One-sided on purpose:
+                    # a model shown to be too optimistic is slowed down; a model that looks too slow is NOT sped up,
+                    # because faster predictions must come from better fitness evidence (CS, E), not from a fudge factor.
+                    ev_b, k0 = (same, 0.5) if same else (allr, 2.0)
+                    b = min(0.0, float(np.median(ev_b))) * len(ev_b) / (len(ev_b) + k0) if ev_b else 0.0
+                    mae = float(np.mean(np.abs(np.array(allr) - b))) if len(allr) >= 2 else 0.06  # prior error ~6%
+                    w = 1 / (mae ** 2 + 0.015 ** 2)
+                    k = float(np.exp(-b))
+                    t_min = M.RACES[name] / M.speed_cap(name, cs["cs"], cs["dprime"]) if cs else 0.0
+                    if pr["t"] * k < t_min * 0.97:
+                        info[f"{m}_excluded"] = "faster than physiologically credible for your CS"
+                        fallback = max(fallback or 0.0, t_min)
+                        continue
+                    tc = max(pr["t"] * k, t_min)  # a bias correction may never push past the physiological ceiling
+                    if pr["t"] * k < t_min:
+                        w *= 0.25  # a model pinned at the ceiling is at the edge of its validity: trust it less
+                        info[f"{m}_capped"] = True
+                    parts.append((m, w, tc, max((pr["lo"] or pr["t"]) * k, t_min), max((pr["hi"] or pr["t"]) * k, tc)))
+                    info[f"{m}_bias_pct"] = round(-b * 100, 1)
+                    info[f"{m}_n"] = len(allr)
+                if not parts:
+                    if not fallback:
+                        continue
+                    # every model is beyond the ceiling: show the ceiling itself, flagged, at full caution
+                    parts = [("cap", 1.0, fallback, fallback, fallback * 1.04)]
+                    info["capped"] = True
+                wsum = sum(p[1] for p in parts)
+                mid = sum(p[1] * p[2] for p in parts) / wsum
+                lo = min(p[3] for p in parts + [(None, 0, mid, mid, mid)])
+                hi = max(p[4] for p in parts + [(None, 0, mid, mid, mid)])
+                # Conservative when evidence is thin: move towards the slow end of the band.
+                n_cal = max(info.get("cs_n", 0), info.get("hr_n", 0))
+                cons = max(0.0, 1 - n_cal / 4) * 0.5
+                if not cs:
+                    cons = 1.0  # no critical speed: nothing caps the HR model, show the slow end
+                elif cs["source"] != "fit":
+                    cons += 0.3
+                recent_ev = ev[ev["kind"].isin(["race", "test"]) & (ev["date"] < ds)] if len(ev) else ev
+                if not len(recent_ev) or (d - date.fromisoformat(recent_ev["date"].max())).days > 120:
+                    cons += 0.1  # no race or test in the last 4 months to check fitness against
+                if cs and cs["source"] == "fit" and not cs.get("anchored"):
+                    cons += 0.1  # the fit could not be checked against any race in the last year
+                # past predictions already on the slow side -> less extra caution is needed
+                past = [e for m_ in ("cs", "hr") for _, e in errs[m_]]
+                if len(past) >= 3 and float(np.median(past)) > 0.03:
+                    cons *= 0.5
+                if any(k.endswith("_excluded") or k.endswith("_capped") for k in info):
+                    cons += 0.2
+                if name == "marathon" and not (e_r.get("marathon") is not None):
+                    cons += 0.2
+                cons = min(1.0, cons)
+                final = mid + cons * (hi - mid)
+                info.update(weights={p[0]: round(p[1] / wsum, 2) for p in parts}, conservative=round(cons, 2), central_s=round(mid))
+                label = " + ".join(f"{p[1] / wsum:.0%} {'performance' if p[0] == 'cs' else 'physiological' if p[0] == 'hr' else 'physiological ceiling'}" for p in parts)
+                _put(rows, ds, f"pred_{name}_s", final, lo, hi, n_cal,
+                     f"Pulse: {label}" + (", each corrected by its error on your past races" if n_cal else ", no past races to calibrate on") + (f"; {cons:.0%} towards the slow end (thin evidence)" if cons > 0 else ""),
+                     M.detail(info))
         from .load import durability_estimates
 
         du = durability_estimates(rf, d)
@@ -188,7 +316,7 @@ def compute_estimates(con: sqlite3.Connection, step_days: int = 7, heat: dict | 
                 _put(rows, ds, "dur_onset_km", du["onset_km"], n=du["n"], method="median km where 10-min efficiency falls >5% below its early value")
             if du["longest_held_km"] is not None:
                 _put(rows, ds, "dur_longest_held_km", du["longest_held_km"], n=du["n"], method="longest steady run without efficiency drop, 60d")
-        if hrfit and pa and pb:
+        if hrfit and (pa or pb):
             # Pacing guide: expected HR at the predicted race pace, fresh and late (with drift)
             w90 = rf[(rf["date"] > (d - timedelta(days=90)).isoformat()) & (rf["date"] <= ds) & (rf["dec_dur_s"] >= 5400)]
             drift = float(w90["hr_drift_pct"].clip(0, 15).median()) if len(w90) >= 2 else 5.0
@@ -200,8 +328,8 @@ def compute_estimates(con: sqlite3.Connection, step_days: int = 7, heat: dict | 
                     late = hr0 * (1 + drift / 100) if name in ("half", "marathon") else hr0 * 1.03
                     _put(rows, ds, f"pace_{name}_hr_start", hr0, n=hrfit["n"], method="HR expected at predicted race pace (fresh), from HR-speed fit")
                     _put(rows, ds, f"pace_{name}_hr_late", late, n=hrfit["n"], method=f"HR expected late in the race with your typical drift ({drift:.1f}%)")
-        cp = M.critical_speed(mm, d, max_hr, col="power_w", race_ids=race_ids)
-        if cp:
+        cp = M.critical_speed(mm, d, max_hr, col="power_w", race_ids=race_ids, check=False)
+        if cp and cp.get("cs"):
             _put(rows, ds, "cp_w", cp["cs"], cp["cs_lo"], cp["cs_hi"], cp["n"], "CP 2-param, 90d mean-max power 3-20 min")
             _put(rows, ds, "wprime_j", cp["dprime"], n=cp["n"], method="W' from same fit")
         if hrfit:
@@ -252,13 +380,16 @@ def compute_estimates(con: sqlite3.Connection, step_days: int = 7, heat: dict | 
         _put(rows, date.today().isoformat(), "heat_bpm_per_c", heat["k"], heat["lo"], heat["hi"], heat["n"],
              f"extra bpm per °C of {'air temperature' if heat['var'] == 'temp_c' else 'dew point'} above {heat['t0']:.0f}°C, vs your HR at the same intensity relative to CS",
              M.detail(heat))
-    if e_base:
-        _put(rows, date.today().isoformat(), "endurance_e_races", e_base, method="endurance coefficient that reproduces your half/marathon races")
+    e_now = events.e_races_as_of(er, (date.today() + timedelta(days=1)).isoformat())
+    for k in ("half", "marathon"):
+        if e_now.get(k) is not None:
+            _put(rows, date.today().isoformat(), f"endurance_e_{k}", float(np.clip(e_now[k], *M.E_BOUNDS)), n=e_now.get("n"),
+                 method=f"endurance coefficient that reproduces your past {k} races")
     con.execute("DELETE FROM estimates")
     con.executemany("INSERT OR REPLACE INTO estimates VALUES (?,?,?,?,?,?,?,?)", rows)
 
     # current zones
-    cs = M.critical_speed(mm, today, max_hr, race_ids=race_ids)
+    cs = resolve_cs(mm, today, max_hr_today, race_ids, ev, e_now.get("half"))
     hrfit = M.hr_speed(seg, today)
     aet = M.aerobic_threshold(rf, today)
     con.execute("DELETE FROM zones_current")
@@ -295,10 +426,21 @@ def zone_time(con: sqlite3.Connection, weeks: int = 26) -> None:
     con.executemany("INSERT INTO zone_time VALUES (?,?,?,?)", [(k[0], k[1], v[0], v[1]) for k, v in out.items()])
 
 
-def observed_max_hr(con: sqlite3.Connection) -> float | None:
-    """Max HR from data: 99.5th percentile of per-run max HR over the last 2 years (spike-robust)."""
-    v = pd.read_sql("SELECT max_hr FROM activities WHERE max_hr IS NOT NULL AND type LIKE '%run%' AND date > date('now','-730 day')", con)["max_hr"]
-    return float(v.quantile(0.995)) if len(v) else None
+_MAXHR_CACHE: dict = {}
+
+
+def observed_max_hr(con: sqlite3.Connection, as_of: date | None = None) -> float | None:
+    """Max HR from data, as known on `as_of` (default today): 99.5th percentile of per-run max HR
+    over the preceding 2 years (spike-robust). Using only the past keeps backtests honest."""
+    key = id(con)
+    if key not in _MAXHR_CACHE:
+        _MAXHR_CACHE.clear()
+        _MAXHR_CACHE[key] = pd.read_sql("SELECT date, max_hr FROM activities WHERE max_hr IS NOT NULL AND type LIKE '%run%'", con)
+    a = _MAXHR_CACHE[key]
+    end = (as_of or date.today()).isoformat()
+    start = ((as_of or date.today()) - timedelta(days=730)).isoformat()
+    v = a[(a["date"] > start) & (a["date"] <= end)]["max_hr"]
+    return float(v.quantile(0.995)) if len(v) >= 5 else None
 
 
 def _migrate(con: sqlite3.Connection) -> None:
@@ -315,18 +457,16 @@ def run(force_features: bool = False) -> dict:
     con.executescript(SCHEMA)
     _migrate(con)
     n = compute_features(con, force=force_features)
-    from . import events
-
     max_hr = observed_max_hr(con) or 190.0
     ev = events.detect(con, max_hr)
     race_ids = set(ev.loc[ev["kind"].isin(["race", "test"]), "activity_id"]) if len(ev) else set()
-    compute_estimates(con, race_ids=race_ids)  # pass 1: raw HR, gives CS history
+    compute_estimates(con, race_ids=race_ids, ev=ev)  # pass 1: raw HR, gives CS history
     cs_hist = pd.read_sql("SELECT date, value FROM estimates WHERE metric='cs_mps' ORDER BY date", con)
     dp_hist = pd.read_sql("SELECT date, value FROM estimates WHERE metric='dprime_m' ORDER BY date", con)
     seg = pd.read_sql("SELECT s.*, a.temp_c, a.dew_c FROM run_segments s LEFT JOIN activities a USING(activity_id)", con)
     heat = M.heat_model(seg, cs_hist)
-    e_base = events.endurance_from_races(ev, cs_hist, dp_hist) if len(ev) else None
-    e = compute_estimates(con, heat=heat, race_ids=race_ids, e_base=e_base)  # pass 2: heat-corrected, race-calibrated
+    er = events.endurance_by_race(ev, cs_hist, dp_hist) if len(ev) else None
+    e = compute_estimates(con, heat=heat, race_ids=race_ids, er=er, ev=ev)  # pass 2: heat-corrected, race-calibrated (as of each date)
     bt = events.backtest(con)
     l = load.compute(con)
     b = body.compute(con)

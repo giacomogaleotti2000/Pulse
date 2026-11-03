@@ -266,3 +266,14 @@ ul.wl li { margin-bottom: 6px; }
 
 .hist-ctl { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 14px 0 6px; flex-wrap: wrap; }
 .ranges.smooth span.on { color: var(--violet); border-color: rgba(139, 124, 255, 0.5); background: rgba(139, 124, 255, 0.1); }
+
+/* data gaps (Trainings) */
+.card.gaps { display: flex; flex-direction: column; gap: 12px; margin-bottom: 14px; }
+.gap { border-left: 2px solid rgba(255, 181, 71, 0.35); padding-left: 12px; }
+.gap-head { display: flex; align-items: center; gap: 8px; }
+.gap-why { color: var(--text-2); margin-top: 4px; }
+.gap-act { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.gap-verify, .gap-note { color: var(--text-3); font-size: 12px; margin-top: 4px; }
+.wfills { color: var(--amber); font-size: 12px; margin-top: 4px; }
+.chip.click { cursor: pointer; }
+.chip.click:hover { filter: brightness(1.3); }

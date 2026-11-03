@@ -73,7 +73,11 @@ def detect(con: sqlite3.Connection, max_hr: float) -> pd.DataFrame:
         if o:
             kind, src, conf = (None if o == "none" else o), "manual", 1.0
         if kind:
-            rows.append((r.activity_id, r.date, r.name, kind, key, r.distance_m, r.moving_s, r.avg_hr, src, conf))
+            # official race time includes short stops (aid stations): use elapsed time unless the watch was paused long
+            el = 0.0 if pd.isna(r.elapsed_s) else float(r.elapsed_s or 0)
+            mv = 0.0 if pd.isna(r.moving_s) else float(r.moving_s or 0)
+            t = el if kind == "race" and mv and el and el / mv < 1.10 else (mv or el)
+            rows.append((r.activity_id, r.date, r.name, kind, key, r.distance_m, t, r.avg_hr, src, conf))
     con.execute("DELETE FROM events")
     con.executemany("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?)", rows)
     con.commit()
@@ -106,25 +110,44 @@ def backtest(con: sqlite3.Connection) -> int:
     return len(rows)
 
 
-def endurance_from_races(ev: pd.DataFrame, cs_hist: pd.DataFrame, dprime_hist: pd.DataFrame) -> float | None:
-    """Endurance coefficient E that would have predicted your half/marathon races exactly,
-    given the critical speed you had at the time (median over races, last 18 months)."""
+def endurance_by_race(ev: pd.DataFrame, cs_hist: pd.DataFrame, dprime_hist: pd.DataFrame) -> pd.DataFrame:
+    """For every half/marathon race: the endurance coefficient E that reproduces it exactly, given the
+    critical speed estimated *before* that race. Returned per race, so callers can use only races
+    that precede the date they predict for (no look-ahead in backtests)."""
     from .models import race_time
 
     out = []
     races = ev[(ev["kind"] == "race") & ev["dist_key"].isin(["half", "marathon"])]
     for r in races.itertuples():
-        c = cs_hist[cs_hist["date"] <= r.date]
-        dp = dprime_hist[dprime_hist["date"] <= r.date]
+        if not r.time_s or pd.isna(r.time_s) or r.time_s <= 0 or not r.distance_m:
+            continue
+        c = cs_hist[cs_hist["date"] < r.date]
+        dp = dprime_hist[dprime_hist["date"] < r.date]
         if c.empty:
             continue
-        cs, d = float(c.iloc[-1]["value"]), float(dp.iloc[-1]["value"]) if not dp.empty else 150.0
-        lo, hi = 0.0, 0.15
+        cs, d = float(c.iloc[-1]["value"]), (float(dp.iloc[-1]["value"]) if not dp.empty else 200.0)
+        lo, hi = 0.0, 0.20
         for _ in range(40):  # bisection: larger E -> slower time
             mid = (lo + hi) / 2
             if race_time(r.distance_m, cs, d, mid) < r.time_s:
                 lo = mid
             else:
                 hi = mid
-        out.append((lo + hi) / 2)
-    return float(np.median(out)) if out else None
+        e = (lo + hi) / 2
+        if e > 0.002:  # at the lower bound the pre-race CS was too low (not a durability signal); a blow-up is kept
+            out.append((r.date, r.dist_key, e))
+    return pd.DataFrame(out, columns=["date", "dist_key", "e"])
+
+
+def e_races_as_of(er: pd.DataFrame | None, as_of: str, months: int = 24) -> dict:
+    """Median E per distance from races strictly before `as_of` (last `months` months)."""
+    if er is None or er.empty:
+        return {}
+    from datetime import date, timedelta
+
+    start = (date.fromisoformat(as_of) - timedelta(days=30 * months)).isoformat()
+    w = er[(er["date"] < as_of) & (er["date"] >= start)]
+    out = {k: float(g["e"].median()) for k, g in w.groupby("dist_key")}
+    if out:
+        out["n"] = len(w)
+    return out
