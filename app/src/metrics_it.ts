@@ -63,16 +63,16 @@ export const DOCS_IT: Record<string, Partial<MetricDoc>> = {
   },
   hrvt: {
     name: "Soglie HRV (DFA-α1)",
-    short: "LT1 e LT2 dalla variabilità della frequenza cardiaca durante la corsa.",
+    short: "Le tue soglie lette dal ritmo dei battiti mentre corri.",
     represents:
-      "La correlazione frattale degli intervalli battito-battito (DFA-α1) cala con l'aumentare dell'intensità. α1 ≈ 0,75 corrisponde alla prima soglia ventilatoria/del lattato, α1 ≈ 0,50 alla seconda. Validato rispetto ai test di laboratorio su scambi gassosi e lattato.",
+      "Il cuore non batte come un metronomo: il tempo tra un battito e l'altro cambia di continuo, di pochi millisecondi. A bassa intensità queste variazioni sono organizzate: ogni intervallo è legato ai precedenti, come un ritmo con una struttura. α1 vale circa 1. Salendo di intensità il sistema nervoso prende un controllo più stretto e le variazioni diventano casuali: α1 scende verso 0,5 (puro rumore) e sotto. Questo passaggio avviene negli stessi punti delle tue soglie fisiologiche. α1 = 0,75 corrisponde alla prima soglia (LT1 / VT1, fine della corsa facile). α1 = 0,50 alla seconda (LT2 / VT2, intorno alla velocità critica). Come leggere una corsa: sopra 0,75 sei in zona facile, tra 0,75 e 0,5 sei nella fascia media-dura, sotto 0,5 sei sopra soglia.",
     computed: [
-      "Gli intervalli R-R della fascia cardio (serve 'Registra HRV' sull'orologio) vengono corretti dagli artefatti: i battiti oltre il 20% dalla mediana locale vengono sostituiti, e le finestre con più del 5% di artefatti scartate.",
-      "α1 si calcola su finestre di 2 minuti ogni 5 s: si integra la serie, la si detrenda in blocchi da 4 a 16 battiti e si prende la pendenza di log F(n) rispetto a log n.",
-      "Sugli ultimi 30 giorni si regredisce α1 sulla FC e sulla velocità GAP. HRVT1 è dove α1 = 0,75, HRVT2 dove α1 = 0,50.",
+      "Intervalli R-R (tempo tra un battito e l'altro) dalla fascia cardio, registrati con 'Registra HRV' attivo sull'orologio. I battiti che si discostano più del 20% dalla mediana locale vengono corretti; le finestre con più del 5% di artefatti vengono scartate.",
+      "Ogni 5 s si calcola α1 sugli ultimi 2 minuti: la serie R-R viene integrata, detrendizzata in blocchi da 4 a 16 battiti, e α1 è la pendenza tra ampiezza delle fluttuazioni e dimensione del blocco (in scala log-log). I primi 10 minuti sono considerati riscaldamento.",
+      "Soglie: sulle corse con HRV degli ultimi 30 giorni si mette in relazione α1 con la frequenza cardiaca e con la velocità GAP. HRVT1 è dove α1 = 0,75, HRVT2 dove α1 = 0,50. Vengono pubblicate solo se le tue corse coprono entrambi i lati di ogni soglia, altrimenti il calcolo estrapolerebbe.",
     ],
-    formula: "α1 = pendenza di log F(n) vs log n,  n = 4…16 battiti",
-    confidence: "Richiede una fascia cardio (l'HRV da polso non è utilizzabile) e alcune corse che coprano diverse intensità.",
+    formula: "α1 = pendenza di log F(n) vs log n,  n = 4…16 battiti\nHRVT1: α1 = 0,75   HRVT2: α1 = 0,50",
+    confidence: "Servono la fascia e corse che coprano sforzi facili e duri (ideale una corsa a intensità crescente). α1 cala anche con fatica, caldo e sonno scarso: un α1 basso in una giornata facile può essere un segnale di recupero più che una soglia.",
   },
   zones: {
     name: "Zone personali",

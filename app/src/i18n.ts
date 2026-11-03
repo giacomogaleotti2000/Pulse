@@ -204,6 +204,14 @@ const IT: Record<string, string> = {
   // smoothing
   Raw: "Grezzo", "7-day avg": "Media 7 g", "30-day avg": "Media 30 g", "Variability ±1 SD (30 d)": "Variabilità ±1 DS (30 g)", "7 d": "7 g", "30 d": "30 g",
   "variability (CV)": "variabilità (CV)", "Coefficient of variation: standard deviation / mean": "Coefficiente di variazione: deviazione standard / media",
+  // dfa
+  "below LT1 · easy": "sotto LT1 · facile", "between LT1 and LT2": "tra LT1 e LT2", "above LT2 · hard": "sopra LT2 · duro", "mean α1": "α1 medio", at: "a",
+  "below LT1": "sotto LT1", between: "tra le soglie", "above LT2": "sopra LT2",
+  "α1 stayed below 0.75 on an easy run. Typical causes: fatigue from recent hard sessions (α1 drops when you're tired), heat, poor sleep, or a very high vagal tone. One run is not enough to set thresholds: Pulse waits for runs that also include harder efforts.":
+    "α1 è rimasto sotto 0,75 in una corsa facile. Cause tipiche: fatica da sedute dure recenti (α1 cala quando sei stanco), caldo, sonno scarso o un tono vagale molto alto. Una sola corsa non basta per fissare le soglie: Pulse aspetta corse che includano anche sforzi più duri.",
+  "HRV recorded: needs runs covering easy and hard intensities": "HRV registrata: servono corse con intensità sia facili sia dure",
+  "The thresholds appear when your HRV-recorded runs together span easy and hard intensities (α1 both above 0.9 and below 0.6, over at least 20 bpm). The quickest way: the 'HRV ramp' session in Trainings.":
+    "Le soglie compaiono quando le tue corse con HRV, insieme, coprono intensità facili e dure (α1 sia sopra 0,9 sia sotto 0,6, su almeno 20 bpm). Il modo più rapido: la seduta 'Rampa HRV' in Allenamenti.",
   // history panel
   min: "min", max: "max", "change in period": "variazione nel periodo", "How it is computed": "Come si calcola", "Open page": "Apri pagina", All: "Tutto",
   "Pace at your reference heart rate": "Passo alla tua FC di riferimento",

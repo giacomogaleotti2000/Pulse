@@ -232,8 +232,9 @@ def compute_estimates(con: sqlite3.Connection, step_days: int = 7, heat: dict | 
                 _put(rows, ds, "lt1_mps", v, lo, hi, hrfit["n"], "GAP speed at LT1 HR" + tag)
         if not dw.empty:
             win = dw[(dw["date"] > (d - timedelta(days=30)).isoformat()) & (dw["date"] <= ds)]
+            hr_ok = D.thresholds(win, "hr") is not None  # pace thresholds only when the HR data span the thresholds too
             for x, unit in (("hr", "hr"), ("gap_mps", "mps")):
-                th = D.thresholds(win, x)
+                th = D.thresholds(win, x) if hr_ok else None
                 if th:
                     note = "DFA-a1 vs " + x + ", 30d; " 
                     _put(rows, ds, f"hrvt1_{unit}", th["t1"], n=th["n"], method=note + ("a1=0.75" if th["t1_in_range"] else "a1=0.75, extrapolated"))

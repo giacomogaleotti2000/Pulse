@@ -233,7 +233,7 @@ fn activity(id: i64) -> Result<Value, String> {
                          FROM samples WHERE activity_id = ?1 AND CAST(t_s AS INTEGER) % 3 = 0 ORDER BY t_s", &[&id])?,
         "laps": rows("SELECT * FROM laps WHERE activity_id = ?1 ORDER BY lap_index", &[&id])?,
         "features": rows("SELECT * FROM run_features WHERE activity_id = ?1", &[&id])?,
-        "dfa": rows("SELECT t_mid_s, alpha1 FROM dfa_windows WHERE activity_id = ?1 ORDER BY t_mid_s", &[&id])?,
+        "dfa": rows("SELECT t_mid_s, alpha1, hr, gap_mps FROM dfa_windows WHERE activity_id = ?1 ORDER BY t_mid_s", &[&id])?,
     }))
 }
 

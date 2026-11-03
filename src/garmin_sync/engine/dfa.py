@@ -83,6 +83,10 @@ def thresholds(w: pd.DataFrame, x: str = "hr") -> dict | None:
     d = d[d["alpha1"].between(0.3, 1.3)]
     if len(d) < 60 or d[x].std() == 0:
         return None
+    # A threshold is only identifiable when the data span it: runs must cover easy AND hard
+    # intensities (alpha1 well above 0.75 and near/below 0.5), otherwise the fit just extrapolates.
+    if (d["alpha1"] > 0.9).mean() < 0.08 or (d["alpha1"] < 0.6).mean() < 0.08 or (d[x].quantile(0.95) - d[x].quantile(0.05)) < (20 if x == "hr" else 0.6):
+        return None
     b, a = np.polyfit(d[x], d["alpha1"], 1)
     if b >= 0:
         return None

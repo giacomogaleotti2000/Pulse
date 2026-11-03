@@ -85,17 +85,17 @@ export const DOCS: Record<string, MetricDoc> = {
   hrvt: {
     id: "hrvt",
     name: "HRV thresholds (DFA-α1)",
-    short: "LT1 and LT2 from heart-rate variability during the run.",
+    short: "Your thresholds read from the pattern of your heartbeats while you run.",
     represents:
-      "The fractal correlation of beat-to-beat intervals (DFA-α1) falls as intensity rises. α1 ≈ 0.75 matches the first ventilatory/lactate threshold, α1 ≈ 0.50 the second. Validated against lab gas exchange and lactate tests.",
+      "Your heart doesn't beat like a metronome: the time between beats changes slightly all the time. At low intensity those changes are organised: each interval is correlated with the previous ones, like a rhythm with structure. α1 is about 1. As intensity rises, the nervous system takes tighter control and the variations become random: α1 falls towards 0.5 (pure noise) and below. That transition happens at the same points as your physiological thresholds. α1 = 0.75 sits at the first threshold (LT1 / VT1, top of easy running). α1 = 0.50 sits at the second (LT2 / VT2, around critical speed). How to read a run: above 0.75 you're easy, between 0.75 and 0.5 you're in the moderate-to-hard band, below 0.5 you're above threshold.",
     computed: [
-      "R-R intervals from the chest strap (needs 'Log HRV' on the watch) are artifact-corrected (beats > 20% off the local median are replaced; windows with > 5% artifacts are dropped).",
-      "α1 is computed in 2-minute windows every 5 s: integrate the series, detrend it in boxes of 4 to 16 beats, and take the slope of log F(n) vs log n.",
-      "Across the last 30 days, α1 is regressed on HR and on GAP speed. HRVT1 is where α1 = 0.75, HRVT2 where α1 = 0.50.",
+      "R-R intervals (time between beats) from the chest strap, recorded with 'Log HRV' on the watch. Beats more than 20% off the local median are corrected; windows with more than 5% artifacts are discarded.",
+      "Every 5 s, α1 is computed on the last 2 minutes: the R-R series is integrated, detrended in boxes of 4 to 16 beats, and α1 is the slope of the fluctuation size vs box size (log-log). The first 10 minutes are treated as warm-up.",
+      "Thresholds: across the last 30 days of HRV-recorded runs, α1 is regressed on heart rate and on GAP speed. HRVT1 is where α1 = 0.75, HRVT2 where α1 = 0.50. They are published only if your runs span both sides of each threshold, otherwise the fit would just extrapolate.",
     ],
-    formula: "α1 = slope of log F(n) vs log n,  n = 4…16 beats",
-    confidence: "Needs a chest strap (wrist HRV is not usable) and a few runs that cover a range of intensities.",
-    refs: ["Gronwald et al. 2020, Front Physiol", "Rogers et al. 2021, Front Physiol", "Peng et al. 1995"],
+    formula: "α1 = slope of log F(n) vs log n,  n = 4…16 beats\nHRVT1: α1 = 0.75   HRVT2: α1 = 0.50",
+    confidence: "Needs a chest strap and runs covering easy and hard efforts (an incremental run is ideal). α1 also drops with fatigue, heat and poor sleep, so a low α1 on an easy day can be a recovery signal rather than a threshold.",
+    refs: ["Gronwald et al. 2020, Front Physiol", "Rogers et al. 2021, Front Physiol", "Rogers et al. 2021 (α1 and fatigue/durability)", "Peng et al. 1995"],
   },
   zones: {
     id: "zones",

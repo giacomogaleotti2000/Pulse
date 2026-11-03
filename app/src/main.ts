@@ -507,7 +507,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
         ${kpi("Critical speed · LT2", pace(L("cs_mps")?.value), "/km", L("cs_mps")?.method ?? "", "cs", true)}
         ${kpi("LT2 heart rate", num(L("lt2_hr")?.value), "bpm", `fit ${num(L("lt2_hr_fit")?.value)} · Garmin ${num(L("garmin_lthr")?.value)}`, "lt2_hr")}
         ${kpi("LT1 heart rate", lt1 ? (String(lt1.method).includes("lower bound") ? "≥ " : "") + num(lt1.value) : "–", "bpm", lt1 && String(lt1.method).includes("low confidence") ? '<span class="flag warn">low confidence</span>' : lt1?.method ?? "not identified", "lt1")}
-        ${kpi("HRV thresholds", L("hrvt1_hr") ? `${num(L("hrvt1_hr").value)} / ${num(L("hrvt2_hr")?.value)}` : "–", L("hrvt1_hr") ? "bpm" : "", L("hrvt1_hr") ? "HRVT1 / HRVT2 (DFA-α1)" : "enable Log HRV on the watch", "hrvt")}
+        ${kpi("HRV thresholds", L("hrvt1_hr") ? `${num(L("hrvt1_hr").value)} / ${num(L("hrvt2_hr")?.value)}` : "–", L("hrvt1_hr") ? "bpm" : "", L("hrvt1_hr") ? "HRVT1 / HRVT2 (DFA-α1)" : dfa.length ? t("HRV recorded: needs runs covering easy and hard intensities") : t("enable Log HRV on the watch"), "hrvt")}
       </div>
       <div class="grid g-2" style="margin-top:16px">
         <div class="card"><h3>Critical speed over time ${info("cs")}</h3><div class="chart" id="c-cs"></div></div>
@@ -520,7 +520,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
         <div class="card"><h3>HR vs GAP pace · steady segments, 60 days ${info("lt2_hr")}</h3><div class="chart tall" id="c-hrpace"></div></div>
         <div class="card"><h3>Long runs · decoupling vs HR ${info("lt1")}</h3><div class="chart tall" id="c-dec"></div></div>
       </div>
-      <div class="card" style="margin-top:16px"><h3>DFA-α1 vs HR · last 30 days ${info("hrvt")}</h3>${dfa.length ? `<div class="chart tall" id="c-dfa"></div>` : `<div class="empty">No beat-to-beat data yet. On the watch: Sensors &amp; Accessories → your HRM → Log HRV → On. Thresholds appear after a few runs.</div>`}</div>`;
+      <div class="card" style="margin-top:16px"><h3>DFA-α1 vs HR · last 30 days ${info("hrvt")}</h3>${dfa.length ? `<div class="chart tall" id="c-dfa"></div>${L("hrvt1_hr") ? "" : `<p class="note">${t("The thresholds appear when your HRV-recorded runs together span easy and hard intensities (α1 both above 0.9 and below 0.6, over at least 20 bpm). The quickest way: the 'HRV ramp' session in Trainings.")}</p>`}` : `<div class="empty">No beat-to-beat data yet. On the watch: Sensors &amp; Accessories → your HRM → Log HRV → On. Thresholds appear after a few runs.</div>`}</div>`;
 
     const tsChart = (id: string, s: ReturnType<typeof series>, color: string, opts: { inverse?: boolean; ref?: ReturnType<typeof series>; refName?: string; fmt?: (v: number) => string } = {}) => {
       const b = bandOf(s);
@@ -743,7 +743,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
       </div>
       <div class="grid g-2" style="margin-top:16px">
         <div class="card"><h3>Cadence · power</h3><div class="chart" id="c-dyn"></div></div>
-        <div class="card"><h3>DFA-α1 during the run ${info("hrvt")}</h3>${d.dfa.length ? `<div class="chart" id="c-adfa"></div>` : `<div class="empty">No beat-to-beat data in this file.</div>`}</div>
+        <div class="card"><h3>DFA-α1 during the run ${info("hrvt")}</h3>${d.dfa.length ? `<div class="chart" id="c-adfa"></div><div id="dfa-sum"></div>` : `<div class="empty">No beat-to-beat data in this file.</div>`}</div>
       </div>
       <div class="card" style="margin-top:16px"><h3>Laps</h3><div class="table-wrap"><table><thead><tr><th>#</th><th class="num">km</th><th class="num">Time</th><th class="num">Pace</th><th class="num">HR</th><th class="num">Max HR</th><th class="num">Cadence</th><th class="num">Power</th><th class="num">Gain</th></tr></thead>
         <tbody>${(d.laps as Row[]).map((l) => `<tr><td>${l.lap_index + 1}</td><td class="num">${km(l.distance_m)}</td><td class="num">${hms(l.duration_s)}</td><td class="num">${pace(l.avg_speed_mps)}</td><td class="num">${num(l.avg_hr)}</td><td class="num">${num(l.max_hr)}</td><td class="num">${num(l.avg_cadence_spm)}</td><td class="num">${num(l.avg_power_w)}</td><td class="num">${num(l.elev_gain_m)}</td></tr>`).join("")}</tbody></table></div></div>`;
@@ -812,13 +812,30 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
       ],
     });
     if (d.dfa.length) {
+      const dw: Row[] = d.dfa;
       chart($("#c-adfa"), {
-        tooltip: { trigger: "axis" },
+        tooltip: { trigger: "axis", valueFormatter: (v: number) => v?.toFixed(2) },
+        grid: { top: 20, left: 44, right: 120 },
         xAxis: { type: "value", axisLabel: { formatter: (v: number) => `${Math.round(v / 60)}′` } },
         yAxis: { type: "value", min: 0.2, max: 1.5 },
-        series: [glowLine("α1", (d.dfa as Row[]).map((w) => [w.t_mid_s, w.alpha1]), C.cyan, false, {
-          markLine: { symbol: "none", data: [{ yAxis: 0.75, lineStyle: { color: C.green, type: "dashed" } }, { yAxis: 0.5, lineStyle: { color: C.coral, type: "dashed" } }] } })],
+        series: [glowLine("α1", dw.map((w) => [w.t_mid_s, w.alpha1]), C.cyan, false, {
+          markArea: { silent: true, label: { position: "right", fontSize: 11, distance: 8 }, data: [
+            [{ yAxis: 0.75, name: t("below LT1 · easy"), itemStyle: { color: "rgba(74,222,128,0.08)" }, label: { color: C.green } }, { yAxis: 1.5 }],
+            [{ yAxis: 0.5, name: t("between LT1 and LT2"), itemStyle: { color: "rgba(255,181,71,0.08)" }, label: { color: C.amber } }, { yAxis: 0.75 }],
+            [{ yAxis: 0.2, name: t("above LT2 · hard"), itemStyle: { color: "rgba(255,93,115,0.08)" }, label: { color: C.red } }, { yAxis: 0.5 }]] } })],
       });
+      // skip the first 10 minutes: alpha1 needs a steady state to be meaningful
+      const body = dw.filter((w) => w.t_mid_s > 600);
+      const share = (f: (a: number) => boolean) => body.length ? Math.round((body.filter((w) => f(w.alpha1)).length / body.length) * 100) : 0;
+      const avg = body.reduce((a2, w) => a2 + w.alpha1, 0) / (body.length || 1);
+      const avgHr = body.reduce((a2, w) => a2 + (w.hr ?? 0), 0) / (body.length || 1);
+      const easyRun = (a.avg_hr ?? 999) < (latest.lt2_hr?.value ?? 165) * 0.88;
+      $("#dfa-sum")!.innerHTML = `<div class="chips" style="margin-top:10px">
+          <span class="chip">${t("mean α1")} <b>${avg.toFixed(2)}</b> ${t("at")} ${num(avgHr)} bpm</span>
+          <span class="chip" style="color:var(--green)">${t("below LT1")} <b>${share((x) => x >= 0.75)}%</b></span>
+          <span class="chip" style="color:var(--amber)">${t("between")} <b>${share((x) => x < 0.75 && x >= 0.5)}%</b></span>
+          <span class="chip" style="color:var(--red)">${t("above LT2")} <b>${share((x) => x < 0.5)}%</b></span></div>
+        ${easyRun && avg < 0.75 ? `<p class="note">${t("α1 stayed below 0.75 on an easy run. Typical causes: fatigue from recent hard sessions (α1 drops when you're tired), heat, poor sleep, or a very high vagal tone. One run is not enough to set thresholds: Pulse waits for runs that also include harder efforts.")}</p>` : ""}`;
     }
   },
 
