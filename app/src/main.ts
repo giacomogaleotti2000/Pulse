@@ -3,6 +3,7 @@ import { call, canSync, onEvent } from "./api";
 import { band, C, chart, disposeAll, glowLine, ZONE_COLORS } from "./charts";
 import { getLang, setLang, t, translateDom } from "./i18n";
 import { DOCS, type MetricDoc } from "./metrics";
+import { fundamentals } from "./guide";
 import { DOCS_IT } from "./metrics_it";
 
 const doc = (id: string): MetricDoc | undefined => (DOCS[id] ? (getLang() === "it" ? ({ ...DOCS[id], ...DOCS_IT[id] } as MetricDoc) : DOCS[id]) : undefined);
@@ -1462,8 +1463,15 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
   },
 
   async methods(el) {
+    const guide = await fundamentals().catch(() => "");
     el.innerHTML = `${header("Methods", "What every number represents and exactly how Pulse computes it")}
+      ${guide}
       <div class="methods">${Object.keys(DOCS).map((id) => doc(id)!).map((d) => `<div class="card" data-info="${d.id}"><h3>${d.name}</h3><p>${d.short}</p></div>`).join("")}</div>`;
+    el.querySelectorAll<HTMLElement>("[data-gtoc]").forEach((a) => a.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      const sec = el.querySelector<HTMLDetailsElement>(`#g-${a.dataset.gtoc}`);
+      if (sec) { sec.open = true; sec.scrollIntoView({ behavior: "smooth", block: "start" }); }
+    }));
   },
 };
 

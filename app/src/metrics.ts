@@ -22,12 +22,13 @@ export const DOCS: Record<string, MetricDoc> = {
       "The boundary between the heavy and severe intensity domains. Below CS, oxygen uptake and blood lactate settle into a steady state; above it they keep rising until you stop. It is the best field proxy for maximal lactate steady state. Trained runners can hold it for roughly 30 to 50 minutes all-out.",
     computed: [
       "Every run's 1 Hz FIT stream is converted to grade-adjusted speed (GAP) with the Minetti energy-cost model, so hills don't distort the effort.",
-      "For each run, the best rolling average GAP is found for 3, 4, 5, 7, 10, 12, 15 and 20 minutes (the mean-max curve).",
-      "Only maximal efforts count: average HR ≥ 88% of your max (85% for 3 to 5 min). Controlled reps would bias CS low.",
+      "For each run, the best continuous average GAP is found for 3, 4, 5, 7, 10, 12, 15 and 20 minutes (the mean-max curve). Continuous: no 30-s stretch inside the window below 80% of its average, so an interval session contributes single repetitions, never reps joined by recoveries.",
+      "Only maximal efforts form the curve that is fitted: average HR ≥ 88% of max HR (85% for 3 to 5 min, because HR lags), or a recognised race/test. Max HR is your Garmin setting.",
       "In the last 90 days (widened to 120 then 180 if fewer than 4 valid durations or the fit is implausible, see below), the best valid effort per duration forms the envelope.",
       "A straight line is fitted through (time, distance) of the envelope: the slope is CS, the intercept is D′.",
       "Plausibility checks: the envelope must come from at least two sessions, reach at least 10 minutes, and give D′ worth 15 to 105 seconds at CS (about 60–400 m for a 4:20/km runner). A tiny D′ means the 'envelope' is one sustained, not all-out run (a tempo run held at constant pace), which inflates CS; the window then widens.",
       "Cross-check with races: CS may not exceed what your best race or test of the last year implies by more than 4%, plus 0.5% per month since that race (up to 10%). Without any plausible fit, CS is the value implied by your best recent race (conservative), and Trainings suggests the test that fixes it.",
+      "Training-effort floor: every continuous effort of the window, maximal or not, must lie under the curve CS + D′/t (you actually ran it). If one lies above, CS is raised to the lowest value that contains it, even above the race cap. It is a lower bound: Trainings then suggests the all-out test that measures the real value.",
     ],
     formula: "distance = CS × t + D′",
     confidence:
@@ -63,7 +64,8 @@ export const DOCS: Record<string, MetricDoc> = {
     represents:
       "The HR you see when running at critical speed. Useful to steer threshold sessions when pace is unreliable (hills, wind, fatigue).",
     computed: [
-      "Steady segments are detected in every run: windows of 4+ min where GAP varies by less than 4%, ignoring the first 10 minutes, with HR taken from the second half of each window to limit lag.",
+      "Steady segments are detected in every run: windows of 4+ min where GAP varies by less than 4%, ignoring the first 10 minutes and preceded by 2 min at a similar pace, with HR taken from the second half of each window (HR lags pace by 1–3 min).",
+      "Only segments ending within the first 45 minutes are used, before cardiac drift raises HR at the same pace (Coyle & González-Alonso 2001). Drift is measured separately on long runs.",
       "LT2 HR is the median HR of steady segments run at 95 to 103% of current CS on flat ground (|grade| < 4%) in the last 120 days.",
       "A second estimate (lt2_hr_fit) extrapolates a robust linear HR-vs-GAP fit to CS, as a cross-check.",
     ],
@@ -164,7 +166,7 @@ export const DOCS: Record<string, MetricDoc> = {
     short: "Your best grade-adjusted pace for every duration.",
     represents:
       "The pace-duration profile. Its shape shows your strengths: a flat curve means endurance, a steep one means speed. The CS model is fitted on the 3 to 20 min part.",
-    computed: ["Best rolling-average GAP for durations from 5 s to 3 h in every run, then the maximum per duration over a period."],
+    computed: ["Best continuous rolling-average GAP for durations from 5 s to 3 h in every run (no 30-s stretch inside the window below 80% of its average, so recoveries never join two efforts), then the maximum per duration over a period."],
     confidence: "Reflects only what you've actually run hard. Gaps in the curve mean no maximal effort at that duration.",
   },
   hrv_night: {
@@ -271,9 +273,9 @@ export const DOCS: Record<string, MetricDoc> = {
     short: "How close Pulse's predictions were to your real races.",
     represents: "The honest test of a model: what it would have predicted before each race, compared with what you ran.",
     computed: [
-      "Races are recognised automatically: standard distance (±2.5%), run continuously at an even pace with race-level HR; Garmin's race tag and race-like names also count. You can override any activity.",
+      "Races are recognised automatically: standard distance (±2.5%), run continuously at an even pace with race-level HR, and not dominated by another effort (no longer continuous effort ≥ 3% faster within 60 days); Garmin's race tag and race-like names also count. You can override any activity.",
       "For each race, the prediction Pulse had computed in the week before is scaled to the exact distance run (Riegel, exponent 1.06) and compared with the result.",
-      "No look-ahead: max HR, endurance coefficient, race HR fractions and model bias at each date use only races and runs before it. (The heat correction is still fitted on your whole history.)",
+      "No look-ahead: endurance coefficient, race HR fractions, critical speed and model bias at each date use only races and runs before it. Two exceptions: max HR is your current Garmin setting for every date (a trait that changes under 1 bpm a year), and the heat correction is fitted on your whole history.",
       "Recognised races also count as maximal efforts for critical speed, and your half and marathon races calibrate the endurance coefficient for later predictions.",
     ],
     formula: "error % = (predicted − actual) / actual × 100",

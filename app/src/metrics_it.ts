@@ -9,12 +9,13 @@ export const DOCS_IT: Record<string, Partial<MetricDoc>> = {
       "Il confine tra il dominio di intensità pesante e quello severo. Sotto la CS il consumo di ossigeno e il lattato raggiungono uno stato stazionario; sopra continuano a salire fino all'esaurimento. È il miglior indicatore da campo del massimo stato stazionario del lattato. Un runner allenato la sostiene per circa 30–50 minuti a tutta.",
     computed: [
       "Il flusso FIT a 1 Hz di ogni corsa viene convertito in velocità corretta per la pendenza (GAP) con il modello di costo energetico di Minetti, così le salite non falsano lo sforzo.",
-      "Per ogni corsa si trova la miglior media mobile della GAP su 3, 4, 5, 7, 10, 12, 15 e 20 minuti (la curva dei migliori sforzi).",
-      "Contano solo gli sforzi massimali: FC media ≥ 88% della tua FC max (85% per 3–5 min). Ripetute controllate porterebbero la CS verso il basso.",
+      "Per ogni corsa si trova la miglior media mobile continua della GAP su 3, 4, 5, 7, 10, 12, 15 e 20 minuti (la curva dei migliori sforzi). Continua: nessun tratto di 30 s dentro la finestra sotto l'80% della sua media, quindi una seduta di ripetute contribuisce con singole ripetute, mai con ripetute unite dai recuperi.",
+      "La curva su cui si calcola è fatta solo di sforzi massimali: FC media ≥ 88% della FC max (85% fino a 5 min, perché la FC è in ritardo), oppure gare e test riconosciuti. La FC max è quella impostata su Garmin.",
       "Negli ultimi 90 giorni (estesi a 120 e poi 180 se ci sono meno di 4 durate valide o il calcolo non è plausibile, vedi sotto), il miglior sforzo valido per ogni durata forma l'inviluppo.",
       "Si adatta una retta sui punti (tempo, distanza) dell'inviluppo: la pendenza è la CS, l'intercetta è D′.",
       "Controlli di plausibilità: l'inviluppo deve venire da almeno due sedute, arrivare ad almeno 10 minuti e dare un D′ pari a 15–105 secondi alla CS (circa 60–400 m per chi corre a 4:20/km). Un D′ minuscolo significa che l'inviluppo è una sola corsa sostenuta ma non a tutta (una tempo run a passo costante), che gonfia la CS; allora la finestra si allarga.",
       "Verifica con le gare: la CS non può superare quella implicita nella tua gara o test migliore dell'ultimo anno di oltre il 4%, più lo 0,5% per ogni mese trascorso da quella gara (fino al 10%). Senza alcun calcolo plausibile, la CS è quella implicita nella tua gara recente migliore (prudente), e Allenamenti suggerisce il test che la sistema.",
+      "Minimo dagli allenamenti: ogni sforzo continuo della finestra, massimale o no, deve stare sotto la curva CS + D′/t (l'hai corso davvero). Se uno sta sopra, la CS viene alzata al valore minimo che lo contiene, anche oltre il limite delle gare. È un limite inferiore: Allenamenti suggerisce poi il test a tutta che misura il valore reale.",
     ],
     formula: "distanza = CS × t + D′",
     confidence: "Banda al 95% dall'errore standard della pendenza, allargata perché i punti dello stesso allenamento non sono indipendenti. Più affidabile quando l'inviluppo include uno sforzo duro di 15–20 minuti (una gara o un test).",
@@ -43,7 +44,8 @@ export const DOCS_IT: Record<string, Partial<MetricDoc>> = {
     short: "La frequenza cardiaca alla tua soglia superiore.",
     represents: "La FC che vedi correndo alla velocità critica. Utile per guidare le sedute a soglia quando il passo non è affidabile (salite, vento, fatica).",
     computed: [
-      "In ogni corsa si individuano segmenti costanti: finestre di almeno 4 minuti in cui la GAP varia meno del 4%, esclusi i primi 10 minuti, con la FC presa dalla seconda metà di ogni finestra per limitare il ritardo.",
+      "In ogni corsa si individuano segmenti costanti: finestre di almeno 4 minuti in cui la GAP varia meno del 4%, esclusi i primi 10 minuti e preceduti da 2 minuti a ritmo simile, con la FC presa dalla seconda metà di ogni finestra (la FC è in ritardo di 1–3 minuti sul passo).",
+      "Si usano solo i segmenti che finiscono entro i primi 45 minuti, prima che la deriva cardiaca alzi la FC a parità di passo (Coyle & González-Alonso 2001). La deriva si misura a parte sui lunghi.",
       "La FC alla LT2 è la mediana della FC nei segmenti costanti corsi al 95–103% della CS attuale, in piano (|pendenza| < 4%), negli ultimi 120 giorni.",
       "Una seconda stima (lt2_hr_fit) estrapola alla CS una regressione lineare robusta FC-GAP, come verifica incrociata.",
     ],
@@ -133,7 +135,7 @@ export const DOCS_IT: Record<string, Partial<MetricDoc>> = {
     short: "Il tuo miglior passo corretto per la pendenza per ogni durata.",
     represents:
       "Il profilo passo-durata. La forma mostra i tuoi punti di forza: una curva piatta indica resistenza, una ripida velocità. Il modello CS si adatta sulla parte tra 3 e 20 minuti.",
-    computed: ["Miglior media mobile della GAP per durate da 5 s a 3 h in ogni corsa, poi il massimo per durata nel periodo."],
+    computed: ["Miglior media mobile continua della GAP per durate da 5 s a 3 h in ogni corsa (nessun tratto di 30 s dentro la finestra sotto l'80% della sua media, così i recuperi non uniscono mai due sforzi), poi il massimo per durata nel periodo."],
     confidence: "Riflette solo ciò che hai davvero corso forte. I buchi nella curva indicano assenza di sforzi massimali a quella durata.",
   },
   hrv_night: {
@@ -225,9 +227,9 @@ export const DOCS_IT: Record<string, Partial<MetricDoc>> = {
     short: "Quanto le previsioni di Pulse sono andate vicine alle tue gare reali.",
     represents: "Il test onesto di un modello: cosa avrebbe previsto prima di ogni gara, confrontato con quello che hai corso.",
     computed: [
-      "Le gare vengono riconosciute in automatico: distanza standard (±2,5%), corsa continua a passo regolare con FC da gara; contano anche l'etichetta gara di Garmin e i nomi tipici. Puoi correggere qualsiasi attività.",
+      "Le gare vengono riconosciute in automatico: distanza standard (±2,5%), corsa continua a passo regolare con FC da gara, e non superata da un altro sforzo (nessuno sforzo continuo più lungo e più veloce del 3% entro 60 giorni); contano anche l'etichetta gara di Garmin e i nomi tipici. Puoi correggere qualsiasi attività.",
       "Per ogni gara, la previsione calcolata da Pulse nella settimana precedente viene riportata alla distanza esatta corsa (Riegel, esponente 1,06) e confrontata col risultato.",
-      "Nessuno sguardo al futuro: FC max, coefficiente di resistenza, frazioni di FC gara e correzione di ogni modello a una data usano solo gare e corse precedenti. (La correzione per il caldo è ancora stimata su tutto lo storico.)",
+      "Nessuno sguardo al futuro: coefficiente di resistenza, frazioni di FC gara, velocità critica e correzione di ogni modello a una data usano solo gare e corse precedenti. Due eccezioni: la FC max è l'impostazione Garmin attuale per ogni data (una caratteristica che cambia meno di 1 bpm l'anno), e la correzione per il caldo è stimata su tutto lo storico.",
       "Le gare riconosciute contano anche come sforzi massimali per la velocità critica, e le tue mezze e maratone calibrano il coefficiente di resistenza per le previsioni successive.",
     ],
     formula: "errore % = (previsto − reale) / reale × 100",

@@ -49,7 +49,9 @@ def compute(con: sqlite3.Connection) -> int:
     rf = pd.read_sql("SELECT activity_id, gap_sq_sum FROM run_features", con)
     cs = pd.read_sql("SELECT date, value FROM estimates WHERE metric='cs_mps' ORDER BY date", con)
     daily = pd.read_sql("SELECT date, resting_hr FROM daily", con)
-    mx = pd.read_sql("SELECT max_hr FROM activities WHERE max_hr IS NOT NULL", con)["max_hr"].quantile(0.995)
+    from .run import athlete_max_hr  # same max HR as every other model
+
+    mx = athlete_max_hr(con) or 190.0
     rest = float(daily["resting_hr"].median()) if daily["resting_hr"].notna().any() else 50.0
 
     acts = acts.merge(rf, on="activity_id", how="left")

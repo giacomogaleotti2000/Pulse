@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 from datetime import date, timedelta
@@ -167,6 +168,24 @@ def _apply_floor(cs: dict, mm: pd.DataFrame, d: date) -> dict:
         k = fl["cs"] / cs["cs"]
         cs.update(cs=fl["cs"], cs_lo=max(cs["cs_lo"] * k, fl["cs"]), cs_hi=cs["cs_hi"] * k, source="raised by training effort", floor=fl)
     return cs
+
+
+def model_params() -> dict:
+    """The constants behind every number, exported so the Methods page explains the engine as it runs."""
+    from . import body, load
+
+    return {
+        "cs_durations_s": M.CS_DURATIONS, "cs_windows_d": list(M.CS_WINDOWS), "cs_hr_gate": list(M.HR_GATE),
+        "dprime_range_s": list(M.DPRIME_RANGE), "dprime_prior_s": M.DPRIME_PRIOR_S, "min_longest_s": M.MIN_LONGEST_S,
+        "race_margin": M.CS_RACE_MARGIN, "race_margin_per_month": M.CS_RACE_MARGIN_PER_MONTH, "race_margin_max": M.CS_RACE_MARGIN_MAX,
+        "cont_min": F.CONT_MIN, "pre_s": F.PRE_S, "fresh_s": M.FRESH_S, "seg_min_s": 240, "seg_cv_max": 0.04, "warmup_s": 600,
+        "zones": [{"zone": z, "lo": lo, "hi": hi if hi < 9 else None} for z, lo, hi in M.ZONES],
+        "t_cs_s": M.T_CS, "e_prior": M.E_PRIOR, "e_marathon_factor": M.E_MARATHON_FACTOR, "cap_frac": M.CAP_FRAC, "race_hr_frac": M.RACE_HR_FRAC,
+        "race_hr_min": events.HR_MIN, "dominance_days": events.DOMINANCE_DAYS, "dominance_margin": events.DOMINANCE_MARGIN,
+        "k_prior": P.K_PRIOR, "gamma": P.GAMMA, "hot_c": P.HOT_C, "rho_in": P.RHO_IN, "rho_out": P.RHO_OUT, "n0": P.N0, "n0_fast": P.N0_FAST,
+        "other_dist_w": P.OTHER_DIST_W, "shift_sigma": [P.SIG_NO_SHIFT, P.SIG_FULL_SHIFT],
+        "ctl_days": load.CTL_DAYS, "atl_days": load.ATL_DAYS, "readiness_w": list(body.DEFAULT_W),
+    }
 
 
 def _scale(dist_m: float, key: str) -> float:
@@ -369,6 +388,8 @@ def compute_estimates(con: sqlite3.Connection, step_days: int = 7, heat: dict | 
         if e_now.get(k) is not None:
             _put(rows, date.today().isoformat(), f"endurance_e_{k}", float(np.clip(e_now[k], *M.E_BOUNDS)), n=e_now.get("n"),
                  method=f"endurance coefficient that reproduces your past {k} races")
+    _put(rows, date.today().isoformat(), "max_hr", max_hr_today, method="Garmin max HR setting, capped at highest recorded HR + 5 bpm")
+    _put(rows, date.today().isoformat(), "model_params", 1, method="engine constants shown on the Methods page", det=json.dumps(model_params()))
     con.execute("DELETE FROM estimates")
     con.executemany("INSERT OR REPLACE INTO estimates VALUES (?,?,?,?,?,?,?,?)", rows)
 

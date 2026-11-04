@@ -64,10 +64,12 @@ DPRIME_PRIOR_S = 50.0          # D' prior in seconds at CS (~200 m at 4:10/km), 
 CS_RACE_MARGIN = 1.04          # a fitted CS may exceed what recent races imply by at most 4% ...
 CS_RACE_MARGIN_PER_MONTH = 0.005  # ... plus 0.5% per month since that race (fitness can improve), up to
 CS_RACE_MARGIN_MAX = 1.10
+CS_WINDOWS = (90, 120, 180)    # days: the window widens until the fit is plausible
+HR_GATE = (0.85, 0.88)         # mean HR / max HR for a maximal effort: up to 5 min (HR lags) / longer
 
 
 def critical_speed(mm: pd.DataFrame, as_of: date, max_hr: float | None = None, col: str = "gap_mps", race_ids: set | None = None,
-                   windows: tuple[int, ...] = (90, 120, 180), check: bool = True,
+                   windows: tuple[int, ...] = CS_WINDOWS, check: bool = True,
                    dprime_range: tuple[float, float] | None = DPRIME_RANGE) -> dict | None:
     """CS from the envelope of *maximal* efforts only.
 
@@ -86,7 +88,7 @@ def critical_speed(mm: pd.DataFrame, as_of: date, max_hr: float | None = None, c
         w = mm[(mm["date"] > (as_of - timedelta(days=window_days)).isoformat()) & (mm["date"] <= as_of.isoformat())]
         w = w[w["duration_s"].isin(CS_DURATIONS)].dropna(subset=[col])
         if max_hr:
-            need = np.where(w["duration_s"] <= 300, 0.85, 0.88) * max_hr
+            need = np.where(w["duration_s"] <= 300, *HR_GATE) * max_hr
             # recognised races are maximal by definition, whatever their HR fraction
             w = w[(w["hr"] >= need) | w["activity_id"].isin(race_ids or set())]
         if w.empty:
