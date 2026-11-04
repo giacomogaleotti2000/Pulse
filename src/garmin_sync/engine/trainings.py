@@ -58,9 +58,9 @@ class Ctx:
         self.dprime = self.v("dprime_m") or 150.0
         fit = self.detail("hr_speed_slope")
         self.a, self.b = (fit.get("a"), fit.get("b")) if fit else (None, None)
-        from .run import observed_max_hr  # same definition as the models (runs only, robust percentile)
+        from .run import athlete_max_hr  # same definition as the models (Garmin setting, capped by data)
 
-        self.max_hr = observed_max_hr(con) or 190.0
+        self.max_hr = athlete_max_hr(con) or 190.0
         rf = pd.read_sql("SELECT * FROM run_features WHERE date > date('now','-90 day')", con)
         lr = rf[rf["dec_dur_s"] >= 5400]
         dur_h = (lr["dec_dur_s"] / 3600).replace(0, np.nan)
@@ -139,6 +139,10 @@ def confidence(c: Ctx) -> dict[str, dict]:
     elif src == "fit capped by races":
         s -= 20
         why.insert(0, B("training efforts suggest a higher CS than your races support: capped", "gli allenamenti suggeriscono una CS più alta di quanto dicano le gare: limitata"))
+    elif src == "raised by training effort":
+        s -= 15
+        why.insert(0, B("a recent training effort is faster than the maximal-effort fit allows: CS raised to contain it (a floor: the true value may be higher)",
+                        "un allenamento recente è più veloce di quanto consenta il calcolo dagli sforzi massimali: CS alzata per contenerlo (è un minimo: il valore vero può essere più alto)"))
     if len(env) < 5 and src != "races":
         s -= 10
         why.append(B(f"only {len(env)} durations with a maximal effort", f"solo {len(env)} durate con uno sforzo massimale"))
@@ -457,6 +461,15 @@ def gaps(c: Ctx, conf: dict) -> list[dict]:
               "I tuoi sforzi in allenamento implicano una CS oltre il 4% sopra quanto dicono le gare recenti. Pulse tiene il valore più basso finché una gara o un test non lo conferma."),
             ["race10k", "tt20"], B("Verification: if the test confirms the faster pace, the cap is lifted automatically.",
                                    "Verifica: se il test conferma il ritmo più veloce, il limite si toglie da solo."), ["cs", "predictions"])
+    elif src == "raised by training effort":
+        fl = csd.get("floor") or {}
+        add("cs_floor", "medium", B("Training runs faster than your all-out efforts say", "Gli allenamenti vanno più forte di quanto dicano i tuoi sforzi a tutta"),
+            B(f"On {fl.get('date', '?')} you held {_pace(fl.get('value'))} /km for {int(fl.get('duration_s', 0)) // 60} min, faster than the curve fitted to your maximal efforts allows. "
+              "Pulse raises CS just enough to contain it; only an all-out effort shows how much higher it really is.",
+              f"Il {fl.get('date', '?')} hai tenuto {_pace(fl.get('value'))} /km per {int(fl.get('duration_s', 0)) // 60} min, più veloce di quanto consenta la curva degli sforzi massimali. "
+              "Pulse alza la CS quanto basta per contenerlo; solo uno sforzo a tutta mostra quanto sia davvero più alta."),
+            ["tt20", "cs_test", "race10k"], B("Verification: after the test the fit itself contains your training efforts and the floor is no longer needed.",
+                                              "Verifica: dopo il test il calcolo contiene da solo i tuoi allenamenti e il minimo non serve più."), ["cs", "lt2_hr", "predictions", "zones"])
     if c.cs and src != "races" and longest < 900:
         add("cs_short", "medium", B(f"Longest all-out effort is only {longest // 60} min", f"Lo sforzo a tutta più lungo è di soli {longest // 60} min"),
             B("Critical speed is extrapolated from short efforts, which tends to overestimate it. A 15-20 min effort pins it down.",

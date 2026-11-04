@@ -18,7 +18,7 @@ from . import predict as P
 
 log = logging.getLogger("garmin_sync")
 
-FEATURE_VERSION = 3
+FEATURE_VERSION = 4
 def reference_hr(rf: pd.DataFrame) -> float | None:
     """Personal reference HR for the efficiency trend: the median average HR of the athlete's
     steady runs (> 30 min) over their whole history, rounded to 5 bpm. Fixed across the history
@@ -152,11 +152,21 @@ def resolve_cs(mm: pd.DataFrame, d: date, max_hr: float | None, race_ids: set | 
             k = best_cap / fit["cs"]
             fit.update(cs=fit["cs"] * k, cs_lo=fit["cs_lo"] * k, cs_hi=min(fit["cs_hi"] * k, fit["cs"] * k * 1.02), source="fit capped by races",
                        race=rc)
-        return fit
+        return _apply_floor(fit, mm, d)
     if rc:
-        return {"cs": rc["cs"], "cs_lo": rc["cs"] * 0.97, "cs_hi": rc["cs"] * 1.02, "dprime": M.DPRIME_PRIOR_S * rc["cs"], "r2": None, "n": rc["n"], "sessions": rc["n"],
-                "window_days": 180, "envelope": [], "rejected": rejected, "source": "races", "race": rc}
+        return _apply_floor({"cs": rc["cs"], "cs_lo": rc["cs"] * 0.97, "cs_hi": rc["cs"] * 1.02, "dprime": M.DPRIME_PRIOR_S * rc["cs"], "r2": None, "n": rc["n"],
+                             "sessions": rc["n"], "window_days": 180, "envelope": [], "rejected": rejected, "source": "races", "race": rc}, mm, d)
     return None
+
+
+def _apply_floor(cs: dict, mm: pd.DataFrame, d: date) -> dict:
+    """Raise CS to the training-effort floor when a recent continuous effort lies above the model
+    curve. The floor is an observation (the athlete ran it), so it overrides the race cap."""
+    fl = M.cs_floor(mm, d, cs["dprime"])
+    if fl and fl["cs"] > cs["cs"]:
+        k = fl["cs"] / cs["cs"]
+        cs.update(cs=fl["cs"], cs_lo=max(cs["cs_lo"] * k, fl["cs"]), cs_hi=cs["cs_hi"] * k, source="raised by training effort", floor=fl)
+    return cs
 
 
 def _scale(dist_m: float, key: str) -> float:
@@ -180,7 +190,7 @@ def compute_estimates(con: sqlite3.Connection, step_days: int = 7, heat: dict | 
     if mm.empty:
         return 0
     _MAXHR_CACHE.clear()
-    max_hr_today = observed_max_hr(con)
+    max_hr_today = athlete_max_hr(con)
     ref_hr = reference_hr(rf)
     if ev is None:
         try:
@@ -208,7 +218,7 @@ def compute_estimates(con: sqlite3.Connection, step_days: int = 7, heat: dict | 
     est_hist: dict = {}    # date -> {race: {estimator: raw time}} for out-of-sample calibration
     for d in sorted(days):
         ds = d.isoformat()
-        max_hr = observed_max_hr(con, d)  # None before there are 5 runs: no HR model then (no look-ahead)
+        max_hr = athlete_max_hr(con, d)  # Garmin setting; without one, as observed up to d (None before 5 runs)
         e_r = events.e_races_as_of(er, ds)
         cs = resolve_cs(mm, d, max_hr, race_ids, ev, e_r.get("half"))
         hrfit = M.hr_speed(seg, d)
@@ -216,6 +226,7 @@ def compute_estimates(con: sqlite3.Connection, step_days: int = 7, heat: dict | 
         if cs:
             src = {"fit": f"CS 2-param, maximal efforts 3-20 min, {cs['window_days']}d",
                    "fit capped by races": "CS 2-param fit, capped at what your recent races support",
+                   "raised by training effort": "CS raised so that the curve contains a recent continuous training effort",
                    "races": "CS implied by your best recent race/test (no plausible maximal-effort fit)"}[cs["source"]]
             _put(rows, ds, "cs_mps", cs["cs"], cs["cs_lo"], cs["cs_hi"], cs["n"], src, M.detail(cs))
             _put(rows, ds, "dprime_m", cs["dprime"], n=cs["n"], method="D' from same fit" if cs["source"] != "races" else "D' prior (no plausible fit)")
@@ -402,14 +413,26 @@ def zone_time(con: sqlite3.Connection, weeks: int = 26) -> None:
 _MAXHR_CACHE: dict = {}
 
 
-def observed_max_hr(con: sqlite3.Connection, as_of: date | None = None) -> float | None:
-    """Max HR from data, as known on `as_of` (default today): 99.5th percentile of per-run max HR
-    over the preceding 2 years (spike-robust). Using only the past keeps backtests honest."""
+def athlete_max_hr(con: sqlite3.Connection, as_of: date | None = None) -> float | None:
+    """Max HR of the athlete.
+
+    The watch's own value comes first: Garmin's max HR setting (set by the user or auto-detected by
+    the watch) from the latest FIT file. Age formulas miss individuals by ~10 bpm (Tanaka et al.
+    2001), and the watch value is what the athlete trains with. Max HR is a trait that changes by
+    under 1 bpm a year, while the watch's past values drift with its auto-detection, so the latest
+    value applies to every date; it is capped at the highest HR ever recorded + 5 bpm (auto-detection
+    can overshoot). Without a Garmin value: 99.5th percentile of per-run max HR over the 2 years
+    before `as_of` (spike-robust, no look-ahead)."""
     key = id(con)
     if key not in _MAXHR_CACHE:
         _MAXHR_CACHE.clear()
-        _MAXHR_CACHE[key] = pd.read_sql("SELECT date, max_hr FROM activities WHERE max_hr IS NOT NULL AND type LIKE '%run%'", con)
-    a = _MAXHR_CACHE[key]
+        g = con.execute("""SELECT m.garmin_max_hr FROM fit_meta m JOIN activities a USING(activity_id)
+                           WHERE m.garmin_max_hr BETWEEN 120 AND 230 ORDER BY a.start_gmt DESC LIMIT 1""").fetchone()
+        _MAXHR_CACHE[key] = (float(g[0]) if g else None,
+                             pd.read_sql("SELECT date, max_hr FROM activities WHERE max_hr IS NOT NULL AND type LIKE '%run%'", con))
+    garmin, a = _MAXHR_CACHE[key]
+    if garmin:
+        return min(garmin, float(a["max_hr"].max()) + 5) if len(a) else garmin
     end = (as_of or date.today()).isoformat()
     start = ((as_of or date.today()) - timedelta(days=730)).isoformat()
     v = a[(a["date"] > start) & (a["date"] <= end)]["max_hr"]
@@ -430,7 +453,7 @@ def run(force_features: bool = False) -> dict:
     con.executescript(SCHEMA)
     _migrate(con)
     n = compute_features(con, force=force_features)
-    max_hr = observed_max_hr(con) or 190.0
+    max_hr = athlete_max_hr(con) or 190.0
     ev = events.detect(con, max_hr)
     race_ids = set(ev.loc[ev["kind"].isin(["race", "test"]), "activity_id"]) if len(ev) else set()
     compute_estimates(con, race_ids=race_ids, ev=ev)  # pass 1: raw HR, gives CS history

@@ -1,7 +1,9 @@
 """Per-run features from 1 Hz FIT streams.
 
 - Grade-adjusted speed (GAP) via the Minetti et al. (2002) energy-cost polynomial.
-- Mean-max (best rolling average) GAP speed, power and the HR over that window.
+- Mean-max (best rolling average) GAP speed, power and the HR over that window, from *continuous*
+  efforts only: a window that contains a recovery (interval session) is not a constant-speed effort,
+  which is what the critical-speed model assumes (Hill 1993; Jones & Vanhatalo 2017).
 - Steady segments: stretches of near-constant GAP speed, used for HR-speed models.
 """
 
@@ -11,6 +13,8 @@ import numpy as np
 import pandas as pd
 
 RUN_TYPES = ("running", "trail_running", "treadmill_running", "track_running", "street_running", "indoor_running", "virtual_run")
+CONT_MIN = 0.80     # a mean-max window is continuous when no 30-s stretch inside it drops below 80% of its mean speed
+PRE_S = 120         # a steady segment needs 2 min at a similar pace before it, so HR has caught up (HR kinetics)
 MM_DURATIONS = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600, 720, 900, 1200, 1500, 1800, 2400, 3000, 3600, 4500, 5400, 7200, 9000, 10800]
 
 
@@ -48,15 +52,22 @@ def prepare(s: pd.DataFrame) -> pd.DataFrame:
 
 
 def mean_max(s: pd.DataFrame) -> list[dict]:
-    """Best rolling mean of GAP speed (and power) per duration, with the HR in that window."""
+    """Best rolling mean of GAP speed (and power) per duration, with the HR in that window.
+
+    GAP windows must be continuous (no 30-s stretch below CONT_MIN of the window mean): the best
+    12 min of a 3 x 3000 m session is one repetition, never two halves joined by a recovery jog."""
     out = []
     gap = s["gap_mps"]
+    r30 = gap.rolling(30, min_periods=20).mean()
     pw = s["power_w"] if "power_w" in s and s["power_w"].notna().any() else None
     n = len(s)
     for d in MM_DURATIONS:
         if d > n:
             break
         r = gap.rolling(d, min_periods=int(d * 0.9)).mean()
+        if d > 30:
+            low = r30.rolling(d - 29, min_periods=1).min()  # slowest 30 s fully inside the window ending here
+            r = r.where(low >= CONT_MIN * r)
         if r.notna().any():
             end = int(r.idxmax())
             win = s.iloc[max(0, end - d + 1): end + 1]
@@ -80,7 +91,10 @@ def steady_segments(s: pd.DataFrame, min_len: int = 240, cv_max: float = 0.04, w
     out = []
     g = s["gap_mps"].rolling(min_len, min_periods=int(min_len * 0.95))
     mean, std = g.mean(), g.std()
-    ok = (std / mean < cv_max) & (mean > 1.8)
+    # HR lags speed by 1-3 min (and longer above threshold): the PRE_S seconds before the window must
+    # already be at >= 90% of its pace, otherwise the start of an interval would pair a fast pace with a low HR
+    pre = s["gap_mps"].rolling(PRE_S, min_periods=int(PRE_S * 0.9)).mean().shift(min_len)
+    ok = (std / mean < cv_max) & (mean > 1.8) & (pre >= 0.9 * mean)
     t = warmup + min_len
     n = len(s)
     while t < n:

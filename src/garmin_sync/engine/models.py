@@ -7,8 +7,11 @@ Methods
 - Critical speed (CS) and D' : 2-parameter linear model distance = CS*t + D' fitted to
   the mean-max GAP envelope (3-20 min) over a rolling window. CS ~ maximal metabolic
   steady state, i.e. the upper (LT2) threshold. Same model on power gives CP and W'.
-- HR-speed relation: robust linear fit of HR vs GAP speed on steady segments.
-  LT2 HR = HR predicted at CS. Pace at a fixed HR = efficiency trend.
+- Training-effort floor: CS + D'/t must lie above every continuous effort of the window, all-out or
+  not (an effort the athlete actually ran cannot be faster than the model allows). When a recent
+  effort sits above the fitted curve, CS is raised to the lowest value that contains it.
+- HR-speed relation: robust linear fit of HR vs GAP speed on steady segments run within the first
+  45 min (before cardiac drift, Coyle & Gonzalez-Alonso 2001). LT2 HR = HR predicted at CS. Pace at a fixed HR = efficiency trend.
 - Aerobic threshold (LT1/AeT): Friel/Uphill-Athlete drift test applied to every steady
   long run: the HR at which Pa:HR decoupling crosses 5%, from a fit of decoupling vs HR.
 - Zones: anchored to LT1 and CS, HR boundaries mapped through the personal HR-speed fit.
@@ -120,6 +123,19 @@ def critical_speed(mm: pd.DataFrame, as_of: date, max_hr: float | None = None, c
     return {"cs": None, "rejected": rejected} if rejected else None
 
 
+def cs_floor(mm: pd.DataFrame, as_of: date, dprime: float, col: str = "gap_mps", window_days: int = 90) -> dict | None:
+    """Lowest CS for which no continuous effort of the last `window_days` lies above the curve
+    CS + D'/t (3-20 min). Efforts need not be maximal: a submaximal one only gives a lower floor."""
+    w = mm[(mm["date"] > (as_of - timedelta(days=window_days)).isoformat()) & (mm["date"] <= as_of.isoformat())]
+    w = w[w["duration_s"].isin(CS_DURATIONS)].dropna(subset=[col])
+    if w.empty or not dprime or dprime <= 0:
+        return None
+    need = w[col] - dprime / w["duration_s"]
+    r = w.loc[need.idxmax()]
+    return {"cs": float(need.max()), "activity_id": int(r["activity_id"]), "date": r["date"], "duration_s": int(r["duration_s"]),
+            "value": float(r[col]), "hr": None if pd.isna(r["hr"]) else float(r["hr"])}
+
+
 def implied_cs(dist: float, time_s: float, dprime: float, e: float) -> float:
     """The critical speed that makes the performance model reproduce a race exactly (bisection)."""
     lo, hi = 1.0, 8.0
@@ -155,9 +171,12 @@ def cs_from_races(ev: pd.DataFrame, as_of: date, dprime: float | None = None,
 
 # ---------------------------------------------------------------- HR vs speed
 
+FRESH_S = 2700  # segments ending later than this carry cardiac drift (Coyle & Gonzalez-Alonso 2001)
+
+
 def hr_speed(seg: pd.DataFrame, as_of: date, window_days: int = 60) -> dict | None:
     w = seg[(seg["date"] > (as_of - timedelta(days=window_days)).isoformat()) & (seg["date"] <= as_of.isoformat())]
-    w = w[(w["grade"].abs() < 0.04) & w["hr"].between(90, 210)]
+    w = w[(w["grade"].abs() < 0.04) & w["hr"].between(90, 210) & (w["t_end_s"] <= FRESH_S)]
     if len(w) < 12 or w["gap_mps"].std() < 0.15:
         return None
     x, y = w["gap_mps"].to_numpy(), w["hr"].to_numpy()
@@ -188,7 +207,7 @@ def speed_at(fit: dict, hr: float) -> tuple[float, float, float]:
 def lt2_hr_direct(seg: pd.DataFrame, cs: float, as_of: date, window_days: int = 120) -> dict | None:
     """Median HR (second half of each window) of steady segments run at 95-103% of CS."""
     w = seg[(seg["date"] > (as_of - timedelta(days=window_days)).isoformat()) & (seg["date"] <= as_of.isoformat())]
-    w = w[w["gap_mps"].between(0.95 * cs, 1.03 * cs) & (w["grade"].abs() < 0.04)].dropna(subset=["hr"])
+    w = w[w["gap_mps"].between(0.95 * cs, 1.03 * cs) & (w["grade"].abs() < 0.04) & (w["t_end_s"] <= FRESH_S)].dropna(subset=["hr"])
     if len(w) < 3:
         return None
     hr = w["hr"].to_numpy()

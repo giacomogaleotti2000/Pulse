@@ -6,6 +6,10 @@ even pace (GAP variation < 9%), with an average HR of at least 84-90% of max dep
 distance. Garmin's "race" event type and race-like names also count. Non-standard maximal
 efforts (>= 12 min at >= 88% of max HR, even pace) are labelled tests.
 
+HR alone is not proof of a maximal effort (heat, illness or a watch that underestimates max HR all
+raise it), so signature detection also needs a performance check: an effort is not maximal when,
+within DOMINANCE_DAYS, another continuous effort at least as long was run DOMINANCE_MARGIN faster.
+
 Overrides live in data/profiles/<slug>/overrides.json: {"events": {"<activity_id>": "race" | "test" | "none"}}.
 """
 
@@ -22,6 +26,8 @@ from ..paths import DATA
 
 STD = {"5k": 5000.0, "10k": 10000.0, "half": 21097.5, "marathon": 42195.0}
 HR_MIN = {"5k": 0.90, "10k": 0.88, "half": 0.84, "marathon": 0.80}
+DOMINANCE_DAYS = 60     # fitness rarely moves more than a few % in two months
+DOMINANCE_MARGIN = 1.03
 NAME_RE = re.compile(r"\b(gara|race|maratona|marathon|mezza|half|10k|5k|parkrun|tt|time trial|test)\b", re.I)
 
 SCHEMA = """
@@ -51,8 +57,21 @@ def detect(con: sqlite3.Connection, max_hr: float) -> pd.DataFrame:
                   f.gap_cv, f.dur_s
            FROM activities a LEFT JOIN run_features f USING(activity_id)
            WHERE a.type LIKE '%run%'""", con)
+    mm = pd.read_sql("SELECT activity_id, date, duration_s, gap_mps FROM run_mean_max", con)
+    mm["d"] = pd.to_datetime(mm["date"])
     ov = overrides()
     rows = []
+
+    def dominated(r) -> bool:
+        """Another run, within DOMINANCE_DAYS, held a faster pace for at least as long."""
+        dur = (r.moving_s or 0)
+        if not dur or not r.distance_m:
+            return False
+        v = r.distance_m / dur
+        d0 = pd.Timestamp(r.date)
+        w = mm[(mm["activity_id"] != r.activity_id) & ((mm["d"] - d0).abs() <= pd.Timedelta(days=DOMINANCE_DAYS)) & (mm["duration_s"] >= dur)]
+        return bool((w["gap_mps"] >= DOMINANCE_MARGIN * v).any())
+
     for r in a.itertuples():
         kind, key, src, conf = None, None, None, 0.0
         for k, d in STD.items():
@@ -61,9 +80,9 @@ def detect(con: sqlite3.Connection, max_hr: float) -> pd.DataFrame:
         hrf = (r.avg_hr or 0) / max_hr
         cont = (r.elapsed_s or 0) / (r.moving_s or 1) < 1.06
         even = r.gap_cv is not None and not pd.isna(r.gap_cv) and r.gap_cv < 0.09
-        if key and cont and even and hrf >= HR_MIN[key]:
+        if key and cont and even and hrf >= HR_MIN[key] and not dominated(r):
             kind, src, conf = "race", "signature", min(1.0, 0.6 + (hrf - HR_MIN[key]) * 5)
-        elif not key and even and (r.dur_s or 0) >= 720 and hrf >= 0.88:
+        elif not key and even and (r.dur_s or 0) >= 720 and hrf >= 0.88 and not dominated(r):
             kind, src, conf = "test", "signature", 0.6
         if r.event_type == "race":
             kind, src, conf = "race", "garmin", 1.0

@@ -179,7 +179,7 @@ def est_race_eq(name: str, d: date, races: pd.DataFrame, eff: dict, temps: dict,
 def est_cs(name: str, cs: dict | None, pa: dict | None, past_mar: list) -> dict | None:
     if not cs:
         return None
-    src_pen = 0.0 if cs["source"] == "fit" else 0.02
+    src_pen = 0.0 if cs["source"] in ("fit", "raised by training effort") else 0.02
     if name == "marathon":
         # personal offset from the athlete's own marathons (speed / CS before them), shrunk with 1 pseudo-race
         offs = [f - _f_lit(tm / 60) for f, tm, hot in past_mar if not hot]
