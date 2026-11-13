@@ -56,7 +56,7 @@ const IT: Record<string, string> = {
   "Critical speed": "Velocità critica", "Critical speed · LT2": "Velocità critica · LT2", "LT2 heart rate": "FC a LT2", "LT1 heart rate": "FC a LT1",
   "Critical power": "Potenza critica", "Pace @": "Passo a", "D′ reserve": "Riserva D′", "HRV last night": "HRV stanotte",
   "Resting HR": "FC a riposo", "VO2max (Garmin)": "VO2max (Garmin)", "Efficiency (28d)": "Efficienza (28 g)", "HRV thresholds": "Soglie HRV",
-  Distance: "Distanza", "Moving time": "Tempo in movimento", "Pace / GAP": "Passo / GAP", "Heart rate": "Frequenza cardiaca", Decoupling: "Decoupling",
+  Distance: "Distanza", Calories: "Calorie", "Heart rate over time": "Frequenza cardiaca nel tempo", "No heart rate data in this file.": "Nessun dato di frequenza cardiaca in questo file.", "Moving time": "Tempo in movimento", "Pace / GAP": "Passo / GAP", "Heart rate": "Frequenza cardiaca", Decoupling: "Decoupling",
   "5K": "5 km", "10K": "10 km", "Half marathon": "Mezza maratona", performance: "prestazione", physiological: "fisiologico",
   "aerobic efficiency": "efficienza aerobica", "distance above CS": "distanza sopra CS", "median of steady runs": "mediana delle corse costanti",
   "no data yet": "nessun dato", "low confidence": "bassa affidabilità", "enable Log HRV on the watch": "attiva Registra HRV sull'orologio",

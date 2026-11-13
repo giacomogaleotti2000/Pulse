@@ -826,6 +826,26 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
     const ev: Row | undefined = d.event?.[0];
     const evNow = ev ? (ev.source === "manual" ? ev.kind : "auto") : "auto";
     const wt: Row | undefined = d.wtype?.[0];
+    // Strength and other non-run sports: no pace, GAP, workout type or physiology estimates, only time, kcal and HR.
+    if (!isRun(a.type)) {
+      const hrS = s.filter((p) => p.hr != null);
+      el.innerHTML = `<span class="back" id="back">${backLabel()}</span>${header(a.name ?? "Activity", `${a.start_local ?? ""} · ${sportLabel(a.type)}`)}
+        <div class="grid g-3">
+          ${kpi("Duration", hms(a.moving_s || a.duration_s || a.elapsed_s), "", a.elapsed_s ? `elapsed ${hms(a.elapsed_s)}` : "")}
+          ${kpi("Calories", num(a.calories), "kcal", "")}
+          ${kpi("Heart rate", num(a.avg_hr), "bpm", `max ${num(a.max_hr)}`)}
+        </div>
+        <div class="card" style="margin-top:16px"><h3>Heart rate over time</h3>${hrS.length ? `<div class="chart" id="c-hr"></div>` : `<div class="empty">No heart rate data in this file.</div>`}</div>`;
+      $("#back")!.addEventListener("click", goBack);
+      if (hrS.length) chart($("#c-hr"), {
+        tooltip: { trigger: "axis" },
+        grid: { top: 16, left: 50, right: 16, bottom: 30 },
+        xAxis: { type: "value", min: 0, max: Math.ceil(hrS[hrS.length - 1].t_s / 60), axisLabel: { formatter: "{value}′" } },
+        yAxis: { type: "value", scale: true },
+        series: [glowLine("HR", hrS.map((p) => [p.t_s / 60, p.hr]), C.coral, true, { smooth: false })],
+      });
+      return;
+    }
     const evLabel = ev ? `${t(ev.kind === "race" ? "Recognised as race" : "Recognised as test")} (${t(ev.source === "manual" ? "set by you" : ev.source === "garmin" ? "Garmin tag" : "automatic")})` : t("Not a race or test");
     el.innerHTML = `<span class="back" id="back">${backLabel()}</span>${header(a.name ?? "Activity", `${a.start_local ?? ""} · ${(a.type ?? "").replace("_", " ")}${a.temp_c != null ? ` · ${Math.round(a.temp_c)}°C, ${t("dew point")} ${Math.round(a.dew_c)}°C` : ""}`)}
       ${(a.type ?? "").includes("run") ? `<div class="evbar"><span>${evLabel}</span>
