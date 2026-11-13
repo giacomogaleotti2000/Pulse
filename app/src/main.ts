@@ -5,6 +5,7 @@ import { getLang, setLang, t, translateDom } from "./i18n";
 import { DOCS, type MetricDoc } from "./metrics";
 import { fundamentals } from "./guide";
 import { DOCS_IT } from "./metrics_it";
+import { WTYPES, WTYPE_ORDER, isRun, sportLabel, wChip, wColor, wLabel } from "./workouts";
 
 const doc = (id: string): MetricDoc | undefined => (DOCS[id] ? (getLang() === "it" ? ({ ...DOCS[id], ...DOCS_IT[id] } as MetricDoc) : DOCS[id]) : undefined);
 
@@ -34,6 +35,7 @@ const ICONS: Record<string, string> = {
   overview: '<path d="M3 13h4l3-8 4 16 3-8h4"/>',
   thresholds: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   zones: '<rect x="3" y="4" width="18" height="4" rx="1"/><rect x="3" y="10" width="13" height="4" rx="1"/><rect x="3" y="16" width="8" height="4" rx="1"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   activities: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>',
   load: '<path d="M3 17l5-6 4 3 5-8 4 5"/><path d="M3 21h18"/>',
   trainings: '<path d="M6 4v16M18 4v16M3 8h3M3 16h3M18 8h3M18 16h3M6 12h12"/>',
@@ -43,7 +45,7 @@ const ICONS: Record<string, string> = {
   methods: '<path d="M4 4h12a4 4 0 0 1 4 4v12H8a4 4 0 0 1-4-4z"/><path d="M8 9h8M8 13h6"/>',
 };
 const PAGES: [string, string][] = [
-  ["overview", "Overview"], ["predictions", "Predictions"], ["thresholds", "Thresholds"], ["zones", "Zones"], ["load", "Load"], ["trainings", "Trainings"], ["activities", "Activities"],
+  ["overview", "Overview"], ["predictions", "Predictions"], ["thresholds", "Thresholds"], ["zones", "Zones"], ["load", "Load"], ["trainings", "Trainings"], ["calendar", "Calendar"], ["activities", "Activities"],
   ["body", "Body"], ["lab", "Lab"], ["methods", "Methods"],
 ];
 
@@ -411,7 +413,7 @@ async function go(page: string, arg?: any, isBack = false) {
   }
   current = page;
   currentArg = arg;
-  document.querySelectorAll<HTMLElement>(".nav").forEach((n) => n.classList.toggle("active", n.dataset.page === page || (page === "activity" && n.dataset.page === "activities")));
+  document.querySelectorAll<HTMLElement>(".nav").forEach((n) => n.classList.toggle("active", n.dataset.page === page || (page === "activity" && n.dataset.page === (navStack.at(-1)?.page === "calendar" ? "calendar" : "activities"))));
   disposeAll();
   const main = $("#main")!;
   main.innerHTML = `<div class="empty">Loading…</div>`;
@@ -446,6 +448,7 @@ const bandOf = (s: ReturnType<typeof series>) => {
 };
 
 // ---------------------------------------------------------------- views
+let calWeeks = 12;
 const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<void>> = {
   async overview(el, est) {
     const ov = await call<Row>("overview");
@@ -713,11 +716,105 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
     void DOMAIN;
   },
 
+  async calendar(el, _est, arg?: { weeks?: number }) {
+    const weeks = arg?.weeks ?? calWeeks;
+    calWeeks = weeks;
+    const L = (en: string, it: string) => (getLang() === "it" ? it : en);
+    const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const addD = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+    const now = new Date();
+    const monday = addD(now, -((now.getDay() + 6) % 7));
+    const from = addD(monday, -7 * (weeks - 1));
+    const d = await call<Row>("calendar", { from: iso(from), to: iso(addD(monday, 6)) });
+    const acts: Row[] = d.activities;
+    const byDay: Record<string, Row[]> = {};
+    acts.forEach((a) => (byDay[a.date] ??= []).push(a));
+    const loadBy: Record<string, Row> = Object.fromEntries((d.load as Row[]).map((r) => [r.date, r]));
+    const first: string | undefined = d.first?.[0]?.first;
+    const todayS = iso(now);
+    const esc = (x: any) => String(x ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+    const hm = (x?: number | null) => { if (!x) return "–"; const m = Math.round(x / 60); return m < 60 ? `${m}′` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}`; };
+    const det = (a: Row) => { try { return a.wdetail ? JSON.parse(a.wdetail) : {}; } catch { return {}; } };
+    const zoneOf = (x: number, b: number[]) => (x < b[0] ? 0 : x < b[1] ? 1 : x < b[2] ? 2 : x < b[3] ? 3 : 4);
+    const zbar = (z: number[] | undefined) => {
+      const tot = (z ?? []).reduce((p, c) => p + c, 0);
+      return tot > 0 ? `<div class="czb">${z!.map((v, i) => `<i style="flex:${v};background:${ZONE_COLORS[i]}"></i>`).join("")}</div>` : "";
+    };
+    // intensity profile: one bar per time bucket, height = GAP as a fraction of CS, colour = Pulse zone
+    const profile = (x: Row) => {
+      const p: number[] = x.profile ?? [], b: number[] = x.bounds;
+      if (!p.length || !b) return "";
+      const h = (v: number) => Math.max(0, Math.min(1, (v - 0.45) / 0.75)) * 22;
+      return `<svg class="cprof" viewBox="0 0 ${p.length} 22" preserveAspectRatio="none">${p.map((v, i) => v > 0.2 ? `<rect x="${i}" y="${(22 - h(v)).toFixed(1)}" width="1.02" height="${h(v).toFixed(1)}" fill="${ZONE_COLORS[zoneOf(v, b)]}"/>` : "").join("")}</svg>`;
+    };
+    const box = (a: Row) => {
+      if (!isRun(a.type)) {
+        const dur = a.moving_s || a.duration_s || a.elapsed_s;
+        return `<div class="cbox other" data-act="${a.activity_id}" title="${esc(a.name)}"><div class="cb-top"><span class="cb-sport">${sportLabel(a.type)}</span></div>
+          <div class="cb-main">${hm(dur)}</div><div class="cb-sub">${a.calories ? `${num(a.calories)} kcal` : ""}${a.avg_hr ? ` · ${num(a.avg_hr)} bpm` : ""}</div></div>`;
+      }
+      const x = det(a);
+      const sum = (getLang() === "it" ? a.summary_it : a.summary_en) || "";
+      const showSum = a.wtype && !["easy", "recovery", "long", "unknown", "easy_strides"].includes(a.wtype) && sum;
+      return `<div class="cbox" data-act="${a.activity_id}" style="--wc:${wColor(a.wtype)}" title="${esc(a.name)}${sum ? " · " + esc(sum) : ""}">
+        <div class="cb-top">${a.wtype ? wChip(a.wtype, a.wconf, a.wsource === "manual") : `<span class="cb-sport">${sportLabel(a.type)}</span>`}${a.training_load ? `<span class="cb-load" title="${L("Training load", "Carico")}">${num(a.training_load)}</span>` : ""}</div>
+        <div class="cb-main">${km(a.distance_m)} km · ${hm(a.moving_s)}</div>
+        <div class="cb-sub">${paceS(a.avg_pace_s_per_km)}/km · ${num(a.avg_hr)} bpm</div>
+        ${showSum ? `<div class="cb-sum">${esc(sum)}</div>` : ""}
+        ${profile(x)}${zbar(x.zones_s)}</div>`;
+    };
+    const names = getLang() === "it" ? ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"] : ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    const months = (m: number) => new Date(2000, m, 1).toLocaleString(getLang() === "it" ? "it-IT" : "en-GB", { month: "short" });
+    const present = new Set<string>();
+    let rowsH = "";
+    for (let w = 0; w < weeks; w++) {
+      const ws = addD(from, 7 * w);
+      let cells = "", kmT = 0, runT = 0, allT = 0, load = 0, nRun = 0, nQ = 0;
+      const zw = [0, 0, 0, 0, 0];
+      for (let i = 0; i < 7; i++) {
+        const day = addD(ws, i), ds = iso(day);
+        const list = byDay[ds] ?? [];
+        list.forEach((a) => {
+          allT += a.moving_s || a.duration_s || 0;
+          load += a.training_load || 0;
+          if (isRun(a.type)) {
+            kmT += (a.distance_m || 0) / 1000; runT += a.moving_s || 0; nRun++;
+            if (a.wtype) { present.add(a.wtype); if (WTYPES[a.wtype]?.quality) nQ++; }
+            (det(a).zones_s ?? []).forEach((v: number, k: number) => (zw[k] += v));
+          }
+        });
+        const lab = day.getDate() === 1 || (w === 0 && i === 0) ? `${day.getDate()} ${months(day.getMonth())}` : `${day.getDate()}`;
+        cells += `<div class="cday${ds === todayS ? " today" : ""}${ds > todayS ? " future" : ""}"><div class="cdate">${lab}</div>${list.map(box).join("")}</div>`;
+      }
+      const sun = iso(addD(ws, 6));
+      const cur = iso(ws) === iso(monday);
+      const ld = loadBy[sun] ?? (cur ? loadBy[todayS] : undefined);
+      cells += `<div class="cweek${cur ? " current" : ""}">
+        <div class="cw-km">${kmT.toFixed(1)}<small> km</small></div>
+        <div class="cw-row">${hm(runT)} ${L("running", "corsa")}${allT > runT + 60 ? ` · ${hm(allT)} ${L("total", "totale")}` : ""}</div>
+        <div class="cw-row">${nRun} ${L(nRun === 1 ? "run" : "runs", nRun === 1 ? "corsa" : "corse")} · ${nQ} ${L("quality", "qualità")} · ${L("load", "carico")} ${num(load)}</div>
+        ${zbar(zw)}
+        ${ld ? `<div class="cw-row dim">${L("Fitness", "Forma")} ${num(ld.ctl)} · ${L("Fatigue", "Fatica")} ${num(ld.atl)} · ${L("Form", "Freschezza")} ${ld.tsb > 0 ? "+" : ""}${num(ld.tsb)}</div>` : ""}</div>`;
+      rowsH += `<div class="cweekrow${cur ? " cur" : ""}">${cells}</div>`;
+    }
+    const legend = WTYPE_ORDER.filter((k) => present.has(k)).map((k) => wChip(k)).join(" ");
+    const more = !!first && first < iso(from);
+    el.innerHTML = `${header("Calendar", L("Every session in its week, with the type Pulse recognises from its structure and your own zones", "Ogni allenamento nella sua settimana, con il tipo che Pulse riconosce dalla struttura e dalle tue zone"))}
+      <div class="clegend">${legend} ${info("workout_type")}</div>
+      ${more ? `<div style="text-align:center;margin:8px 0 12px"><button class="btn ghost" id="cal-more">${L("Show 12 earlier weeks", "Mostra 12 settimane precedenti")}</button></div>` : ""}
+      <div class="cal">
+        <div class="cweekrow head">${names.map((n) => `<div>${n}</div>`).join("")}<div>${L("Week", "Settimana")}</div></div>
+        ${rowsH}
+      </div>`;
+    $("#cal-more")?.addEventListener("click", () => go("calendar", { weeks: weeks + 12 }));
+    el.querySelectorAll<HTMLElement>("[data-act]").forEach((b) => b.addEventListener("click", () => go("activity", Number(b.dataset.act))));
+    if (!arg?.weeks) el.querySelector(".cweekrow.cur")?.scrollIntoView({ block: "end" });
+  },
   async activities(el) {
     const acts = await call<Row[]>("activities");
     el.innerHTML = `${header("Activities", `${acts.length} ${t("activities · click a row for streams, laps and model features")}`)}
       <div class="card"><div class="table-wrap" style="max-height:calc(100vh - 200px)"><table><thead><tr><th>Date</th><th>Name</th><th>Type</th><th class="num">km</th><th class="num">Time</th><th class="num">Pace</th><th class="num">HR</th><th class="num">Load</th><th class="num">TE</th><th class="num">RPE</th><th class="num">Decoupling</th></tr></thead>
-      <tbody>${acts.map((a) => `<tr class="click" data-act="${a.activity_id}"><td>${a.date}</td><td>${a.name ?? ""} ${a.event ? `<span class="tag ${a.event === "race" ? "build" : "calibrate"}">${t(a.event === "race" ? "race" : "test")}</span>` : ""}</td><td style="color:var(--text-3)">${(a.type ?? "").replace("_", " ")}</td><td class="num">${km(a.distance_m)}</td><td class="num">${hms(a.moving_s)}</td><td class="num">${a.type?.includes("run") ? paceS(a.avg_pace_s_per_km) : "–"}</td><td class="num">${num(a.avg_hr)}</td><td class="num">${num(a.training_load)}</td><td class="num">${num(a.aerobic_te, 1)}</td><td class="num">${a.rpe ? num(a.rpe / 10) : "–"}</td><td class="num">${decoFlag(a.decoupling_pct)}</td></tr>`).join("")}</tbody></table></div></div>`;
+      <tbody>${acts.map((a) => `<tr class="click" data-act="${a.activity_id}"><td>${a.date}</td><td>${a.name ?? ""} ${a.wtype ? wChip(a.wtype, a.wconf) : a.event ? `<span class="tag ${a.event === "race" ? "build" : "calibrate"}">${t(a.event === "race" ? "race" : "test")}</span>` : ""}</td><td style="color:var(--text-3)">${(a.type ?? "").replace("_", " ")}</td><td class="num">${km(a.distance_m)}</td><td class="num">${hms(a.moving_s)}</td><td class="num">${a.type?.includes("run") ? paceS(a.avg_pace_s_per_km) : "–"}</td><td class="num">${num(a.avg_hr)}</td><td class="num">${num(a.training_load)}</td><td class="num">${num(a.aerobic_te, 1)}</td><td class="num">${a.rpe ? num(a.rpe / 10) : "–"}</td><td class="num">${decoFlag(a.decoupling_pct)}</td></tr>`).join("")}</tbody></table></div></div>`;
     el.querySelectorAll<HTMLElement>("[data-act]").forEach((tr) => tr.addEventListener("click", () => go("activity", Number(tr.dataset.act))));
   },
 
@@ -728,10 +825,14 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
     const s: Row[] = d.samples;
     const ev: Row | undefined = d.event?.[0];
     const evNow = ev ? (ev.source === "manual" ? ev.kind : "auto") : "auto";
+    const wt: Row | undefined = d.wtype?.[0];
     const evLabel = ev ? `${t(ev.kind === "race" ? "Recognised as race" : "Recognised as test")} (${t(ev.source === "manual" ? "set by you" : ev.source === "garmin" ? "Garmin tag" : "automatic")})` : t("Not a race or test");
     el.innerHTML = `<span class="back" id="back">${backLabel()}</span>${header(a.name ?? "Activity", `${a.start_local ?? ""} · ${(a.type ?? "").replace("_", " ")}${a.temp_c != null ? ` · ${Math.round(a.temp_c)}°C, ${t("dew point")} ${Math.round(a.dew_c)}°C` : ""}`)}
       ${(a.type ?? "").includes("run") ? `<div class="evbar"><span>${evLabel}</span>
         <div class="ranges" style="margin:0">${[["auto", "Automatic"], ["race", "Race"], ["test", "Test"], ["none", "Not a race"]].map(([k, l]) => `<span data-ev="${k}" class="${evNow === k ? "on" : ""}">${t(l)}</span>`).join("")}</div></div>` : ""}
+      ${wt ? `<div class="evbar"><span>${wChip(wt.type, wt.confidence, wt.source === "manual")} <span style="margin-left:8px">${(getLang() === "it" ? wt.summary_it : wt.summary_en) || ""}</span>
+        <span style="color:var(--text-3);margin-left:8px">${wt.source === "manual" ? t("set by you") : `${t("automatic")} · ${Math.round(wt.confidence * 100)}%`}</span>${info("workout_type")}</span>
+        <select class="wsel" id="wsel"><option value="auto">${t("Automatic")}</option>${WTYPE_ORDER.filter((k) => k !== "unknown").map((k) => `<option value="${k}" ${wt.source === "manual" && wt.type === k ? "selected" : ""}>${wLabel(k)}</option>`).join("")}</select></div>` : ""}
       <div class="grid g-5">
         ${kpi("Distance", km(a.distance_m), "km", `${num(a.elev_gain_m)} m gain`)}
         ${kpi("Moving time", hms(a.moving_s), "", `elapsed ${hms(a.elapsed_s)}`)}
@@ -750,6 +851,17 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
       <div class="card" style="margin-top:16px"><h3>Laps</h3><div class="table-wrap"><table><thead><tr><th>#</th><th class="num">km</th><th class="num">Time</th><th class="num">Pace</th><th class="num">HR</th><th class="num">Max HR</th><th class="num">Cadence</th><th class="num">Power</th><th class="num">Gain</th></tr></thead>
         <tbody>${(d.laps as Row[]).map((l) => `<tr><td>${l.lap_index + 1}</td><td class="num">${km(l.distance_m)}</td><td class="num">${hms(l.duration_s)}</td><td class="num">${pace(l.avg_speed_mps)}</td><td class="num">${num(l.avg_hr)}</td><td class="num">${num(l.max_hr)}</td><td class="num">${num(l.avg_cadence_spm)}</td><td class="num">${num(l.avg_power_w)}</td><td class="num">${num(l.elev_gain_m)}</td></tr>`).join("")}</tbody></table></div></div>`;
     $("#back")!.addEventListener("click", goBack);
+    $("#wsel")?.addEventListener("change", async (e) => {
+      if (!canSync()) return;
+      await call("set_workout_type", { activityId: id, kind: (e.target as HTMLSelectElement).value });
+      const con = $("#console")!;
+      con.textContent = t("Recomputing models…") + "\n";
+      con.classList.add("open");
+      await call("run_models");
+      con.textContent += "✓";
+      setTimeout(() => con.classList.remove("open"), 2500);
+      go("activity", id, true);
+    });
     el.querySelectorAll<HTMLElement>("[data-ev]").forEach((b) => b.addEventListener("click", async () => {
       if (!canSync()) return;
       await call("set_event", { activityId: id, kind: b.dataset.ev! });

@@ -468,7 +468,7 @@ def _migrate(con: sqlite3.Connection) -> None:
 
 
 def run(force_features: bool = False) -> dict:
-    from . import body, load, trainings
+    from . import body, load, sessions, trainings
 
     con = sqlite3.connect(DB_PATH)
     con.executescript(SCHEMA)
@@ -488,6 +488,7 @@ def run(force_features: bool = False) -> dict:
     l = load.compute(con)
     b = body.compute(con)
     w = trainings.compute(con)
+    ws = sessions.compute(con, ev)  # workout types: needs CS / HR-speed history from the estimates
     con.close()
     return {"features_computed": n, "estimates": e, "races": int((ev["kind"] == "race").sum()) if len(ev) else 0, "backtests": bt,
-            "load_days": l, "body_days": b, "workouts": w}
+            "load_days": l, "body_days": b, "workouts": w, "workout_types": ws}

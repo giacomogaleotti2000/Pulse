@@ -143,6 +143,22 @@ fn rows(sql: &str, params: &[&dyn ToSql]) -> Result<Value, String> {
     Ok(Value::Array(out))
 }
 
+fn has_table(name: &str) -> bool {
+    db().ok()
+        .and_then(|c| c.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1", [name], |r| r.get::<_, i64>(0)).ok())
+        .map(|n| n > 0)
+        .unwrap_or(false)
+}
+
+/// Workout-type columns, or NULLs before the models have created the table.
+fn wt_join(cols: &str) -> (String, &'static str) {
+    if has_table("workout_types") {
+        (cols.to_string(), "LEFT JOIN workout_types w USING(activity_id)")
+    } else {
+        (cols.split(',').map(|c| format!("NULL AS {}", c.split_whitespace().last().unwrap_or(""))).collect::<Vec<_>>().join(", "), "")
+    }
+}
+
 const RUN_TYPES: &str = "('running','trail_running','treadmill_running','track_running','street_running','indoor_running','virtual_run')";
 
 #[tauri::command]
@@ -213,12 +229,14 @@ fn dfa(days: i64) -> Result<Value, String> {
 
 #[tauri::command]
 fn activities() -> Result<Value, String> {
-    rows(
+    let (wc, wj) = wt_join("w.type AS wtype, w.confidence AS wconf, w.summary_en AS wsum_en, w.summary_it AS wsum_it");
+    rows(&format!(
         "SELECT a.activity_id, a.date, a.start_local, a.name, a.type, a.distance_m, a.moving_s, a.avg_pace_s_per_km,
                 a.avg_hr, a.max_hr, a.elev_gain_m, a.training_load, a.aerobic_te, a.anaerobic_te, a.avg_power_w,
-                a.avg_cadence_spm, a.has_fit, f.ef, f.decoupling_pct, f.gap_mps, m.rpe, m.feel, e.kind AS event, a.temp_c
+                a.avg_cadence_spm, a.has_fit, f.ef, f.decoupling_pct, f.gap_mps, m.rpe, m.feel, e.kind AS event, a.temp_c, {wc}
          FROM activities a LEFT JOIN run_features f USING(activity_id) LEFT JOIN fit_meta m USING(activity_id) LEFT JOIN events e USING(activity_id)
-         ORDER BY a.start_local DESC",
+         {wj}
+         ORDER BY a.start_local DESC"),
         &[],
     )
 }
@@ -234,7 +252,42 @@ fn activity(id: i64) -> Result<Value, String> {
         "laps": rows("SELECT * FROM laps WHERE activity_id = ?1 ORDER BY lap_index", &[&id])?,
         "features": rows("SELECT * FROM run_features WHERE activity_id = ?1", &[&id])?,
         "dfa": rows("SELECT t_mid_s, alpha1, hr, gap_mps FROM dfa_windows WHERE activity_id = ?1 ORDER BY t_mid_s", &[&id])?,
+        "wtype": rows("SELECT * FROM workout_types WHERE activity_id = ?1", &[&id])?,
     }))
+}
+
+/// Calendar: every activity between two dates with its recognised workout type, plus daily fitness/fatigue.
+#[tauri::command]
+fn calendar(from: String, to: String) -> Result<Value, String> {
+    let (wc, wj) = wt_join("w.type AS wtype, w.confidence AS wconf, w.source AS wsource, w.summary_en AS summary_en, w.summary_it AS summary_it, w.detail AS wdetail");
+    let acts = rows(&format!(
+                "SELECT a.activity_id, a.date, a.start_local, a.name, a.type, a.distance_m, a.moving_s, a.duration_s, a.elapsed_s,
+                        a.avg_pace_s_per_km, a.avg_hr, a.max_hr, a.calories, a.training_load, a.elev_gain_m, {wc}
+                 FROM activities a {wj}
+                 WHERE a.date >= ?1 AND a.date <= ?2 ORDER BY a.start_local"), &[&from, &to])?;
+    Ok(json!({
+        "activities": acts,
+        "load": rows("SELECT date, load, ctl, atl, tsb FROM load_daily WHERE date >= ?1 AND date <= ?2 ORDER BY date", &[&from, &to])?,
+        "first": rows("SELECT min(date) AS first FROM activities", &[])?,
+    }))
+}
+
+/// Set a workout type by hand ("auto" clears the override); applied by the next model run.
+#[tauri::command]
+fn set_workout_type(activity_id: i64, kind: String) -> Result<(), String> {
+    const TYPES: [&str; 18] = ["auto", "race", "test", "recovery", "easy", "easy_strides", "long", "long_progressive", "long_pace", "progression",
+        "steady", "tempo", "threshold_intervals", "vo2_intervals", "short_intervals", "hills", "fartlek", "unknown"];
+    if !TYPES.contains(&kind.as_str()) {
+        return Err("bad workout type".into());
+    }
+    let path = profile_dir().join("overrides.json");
+    let mut v: Value = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| json!({}));
+    if !v.get("workouts").map(|e| e.is_object()).unwrap_or(false) {
+        v["workouts"] = json!({});
+    }
+    let w = v["workouts"].as_object_mut().unwrap();
+    if kind == "auto" { w.remove(&activity_id.to_string()); } else { w.insert(activity_id.to_string(), json!(kind)); }
+    std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -509,7 +562,7 @@ async fn run_sync(app: AppHandle) -> Result<i32, String> {
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            overview, estimates, zones, mean_max, segments, run_features, dfa, activities, activity, daily, day, days_with_detail, run_sync, profiles, set_profile, add_profile, load, body, predictions, zones_detail, history, trainings, accuracy, set_event, run_models
+            overview, estimates, zones, mean_max, segments, run_features, dfa, activities, activity, daily, day, days_with_detail, run_sync, profiles, set_profile, add_profile, load, body, predictions, zones_detail, history, trainings, accuracy, set_event, run_models, calendar, set_workout_type
         ])
         .run(tauri::generate_context!())
         .expect("error while running Pulse");
@@ -546,6 +599,10 @@ pub fn serve(port: u16) {
             "zones_detail" => zones_detail(),
             "trainings" => trainings(),
             "accuracy" => accuracy(),
+            "calendar" => {
+                let get = |k: &str| query.split('&').filter_map(|kv| kv.split_once('=')).find(|(a, _)| *a == k).map(|(_, v)| v.to_string()).unwrap_or_default();
+                calendar(get("from"), get("to"))
+            }
             "history" => {
                 let get = |k: &str| query.split('&').filter_map(|kv| kv.split_once('=')).find(|(a, _)| *a == k).map(|(_, v)| v.to_string()).unwrap_or_default();
                 history(get("table"), get("col"))

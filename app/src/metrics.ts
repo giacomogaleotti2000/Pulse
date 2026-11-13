@@ -300,4 +300,24 @@ export const DOCS: Record<string, MetricDoc> = {
     confidence: "Needs about 3 weeks of nightly data to build baselines.",
     refs: ["Plews et al. 2013, Sports Med", "Kiviniemi et al. 2007, Eur J Appl Physiol"],
   },
+  workout_type: {
+    id: "workout_type",
+    name: "Workout type recognition",
+    short: "What kind of session each run was (easy, long, threshold, VO2…), read from its structure and your own zones.",
+    represents:
+      "The training purpose a coach would see in the file: how much of the run was work, in which intensity domain, and in what pattern (one block, repetitions, surges, a progression). The same 4:00/km reps are VO2max work for one runner and threshold work for another: every boundary is a fraction of your critical speed (and LT1) as estimated on the date of the run, so the labels follow your fitness over time.",
+    computed: [
+      "Structure, from Garmin structured workouts first: laps marked active / recovery / rest are the repetitions (consecutive active laps are one rep, so auto-lap does not split a 3000 m rep).",
+      "Otherwise from the 1 Hz grade-adjusted speed: 15-s smoothing over moving time (stops are ignored, a traffic light is not a recovery), then Otsu's threshold splits the run into a fast and a slow level. The run is structured only if the fast level is at least 10% faster than the slow one, so an easy run's natural variation never becomes 'intervals'. Bouts are the fast stretches (≥ 20 s; blocks of ≥ 2 min broken by < 40 s are joined). Strides: 8–45 s surges at ≥ 1.2× the run's median speed and ≥ 98% of CS.",
+      "Intensity of each bout = its GAP / CS, with the Pulse zone boundaries: 0.75 (recovery), LT1 or 0.85 (steady), 0.93 (threshold), 1.02 CS (severe). Above CS is the severe domain, where VO2 climbs to its maximum: reps there are VO2max work; reps between 0.93 and 1.03 CS are threshold work.",
+      "Heart rate as a second opinion for moderate efforts: when pace says 'steady' but the HR is below what your own HR-speed curve gives at the bottom of the steady zone, wind, GPS or hilly ground inflated the pace and the run stays easy.",
+      "Long run: ≥ 90 min, or ≥ 70 min and ≥ 1.5× your median run of the previous 6 weeks (assumption: the long run is relative to your own volume).",
+      "Type, first match wins: race / test (race recognition) → long run with ≥ 15 min (and ≥ 15% of it) in blocks at steady pace or faster → one dominant block (≥ 50% of the run or ≥ 20 min): tempo if ≥ 0.93 CS for ≥ 12 min, steady if ≥ LT1 for ≥ 15 min → repetition sets (≥ 3 reps of ≥ 45 s, or 2 of ≥ 6 min, recoveries ≥ 8% slower): hills if uphill ≥ 4%, fartlek if rep durations vary a lot (CV > 0.5), VO2 if ≥ 1.03 CS (short reps if ≤ 100 s), threshold if ≥ 0.93 CS, else steady → ≥ 6 reps of 20–45 s above CS (short reps) → progression (last quarter ≥ 6% faster than the first half and in the steady zone) → long run → easy + strides → recovery (< 0.75 CS, ≤ 55 min) → steady → easy.",
+      "Each label carries a confidence from how far the deciding intensity is from the boundary that would change it (55–95%); guesses below 60% are shown with a dashed border and '?'. You can set the type by hand on the activity page; it is kept across updates.",
+    ],
+    confidence:
+      "Most reliable for structured workouts and for runs on flat ground with a good GPS. Hilly routes (GAP), treadmill runs with an uncalibrated footpod, and very short bouts (HR lag) are the usual sources of error. Before your first critical-speed estimate, the earliest one is used as the scale.",
+    garmin: "Garmin's 'training effect' label (Base, Tempo, Threshold, VO2max…) comes from the effect on its own load model; Pulse labels the session's structure instead.",
+    refs: ["Seiler 2010, Int J Sports Physiol Perform", "Esteve-Lanao et al. 2007, J Strength Cond Res", "Poole et al. 2016, Med Sci Sports Exerc", "Jones et al. 2019, J Appl Physiol", "Billat 2001, Sports Med", "Otsu 1979, IEEE Trans SMC", "Minetti et al. 2002, J Appl Physiol"],
+  },
 };

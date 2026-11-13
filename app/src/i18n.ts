@@ -36,7 +36,7 @@ export function translateDom(root: HTMLElement) {
 
 const IT: Record<string, string> = {
   // navigation
-  Overview: "Panoramica", Thresholds: "Soglie", Zones: "Zone", Activities: "Attività", Body: "Corpo", Lab: "Laboratorio", Methods: "Metodi",
+  Calendar: "Calendario", Overview: "Panoramica", Thresholds: "Soglie", Zones: "Zone", Activities: "Attività", Body: "Corpo", Lab: "Laboratorio", Methods: "Metodi",
   Marathon: "Maratona", days: "giorni", "Update data": "Aggiorna dati", "Syncing…": "Sincronizzazione…", "Loading…": "Caricamento…", Close: "Chiudi",
   data: "dati", "← Activities": "← Attività",
   // sections and cards

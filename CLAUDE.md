@@ -19,7 +19,8 @@ Giacomo's profile slug is `giacomo`. Below, `P` = `data/profiles/giacomo`.
    `run_features.csv`; maths in `src/garmin_sync/engine/models.py`. Recompute offline: `uv run garmin-sync models`.
 4. Trainings engine (`src/garmin_sync/engine/trainings.py`): tables `confidence` (how reliable each estimate is) and `workouts`
    (personalised sessions with expected HR/load). Use them when suggesting sessions.
-5. Per-second streams: `sqlite3 P/garmin.db` table `samples`; load model in `load_daily`/`activity_load`, body monitor in `body_daily` (activity_id, t_s, hr, speed_mps, cadence_spm, altitude_m, power_w, lat/lon...).
-6. Anything else: raw Garmin JSON under `P/raw/`.
+5. Workout types (easy, long, threshold/VO2 intervals, tempo, long with pace blocks…): table `workout_types` (type, confidence, summary, detail JSON with bouts/zones), structure cache `run_structure`; logic in `src/garmin_sync/engine/sessions.py`, manual overrides in `overrides.json` → `workouts`. Shown on the Pulse Calendar page.
+6. Per-second streams: `sqlite3 P/garmin.db` table `samples`; load model in `load_daily`/`activity_load`, body monitor in `body_daily` (activity_id, t_s, hr, speed_mps, cadence_spm, altitude_m, power_w, lat/lon...).
+7. Anything else: raw Garmin JSON under `P/raw/`.
 
 Refresh with `uv run garmin-sync [--profile slug] sync` (network) or `build` (offline).

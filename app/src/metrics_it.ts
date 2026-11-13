@@ -252,4 +252,22 @@ export const DOCS_IT: Record<string, Partial<MetricDoc>> = {
     formula: "recupero = 60 + 12·z_HRV − 10·z_FC + 8·z_sonno",
     confidence: "Servono circa 3 settimane di dati notturni per costruire i riferimenti.",
   },
+  workout_type: {
+    name: "Riconoscimento del tipo di allenamento",
+    short: "Che seduta è stata ogni corsa (facile, lungo, soglia, VO2…), letta dalla sua struttura e dalle tue zone.",
+    represents:
+      "Lo scopo dell'allenamento che un allenatore vedrebbe nel file: quanta parte della corsa è stata lavoro, in quale dominio di intensità e con quale schema (un blocco unico, ripetute, variazioni, un progressivo). Le stesse ripetute a 4:00/km sono lavoro VO2max per un runner e lavoro di soglia per un altro: ogni confine è una frazione della tua velocità critica (e LT1) stimata alla data della corsa, quindi le etichette seguono la tua forma nel tempo.",
+    computed: [
+      "Struttura, prima dagli allenamenti strutturati Garmin: i lap marcati attivo / recupero / riposo sono le ripetute (lap attivi consecutivi sono una sola ripetuta, così l'autolap non spezza una 3000 m).",
+      "Altrimenti dalla velocità corretta per la pendenza a 1 Hz: media su 15 s del solo tempo in movimento (le soste non contano, un semaforo non è un recupero), poi la soglia di Otsu divide la corsa in un livello veloce e uno lento. La corsa è strutturata solo se il livello veloce è almeno il 10% più rapido di quello lento, così le normali oscillazioni di una corsa facile non diventano mai 'ripetute'. I tratti di lavoro sono quelli veloci (≥ 20 s; blocchi di ≥ 2 min interrotti per < 40 s vengono uniti). Allunghi: accelerazioni di 8–45 s ad almeno 1,2× la velocità mediana della corsa e ≥ 98% della CS.",
+      "Intensità di ogni tratto = GAP / CS, con i confini delle zone Pulse: 0,75 (rigenerativo), LT1 o 0,85 (medio), 0,93 (soglia), 1,02 CS (severo). Sopra la CS c'è il dominio severo, dove il VO2 sale fino al massimo: lì le ripetute sono lavoro VO2max; tra 0,93 e 1,03 CS sono lavoro di soglia.",
+      "La frequenza cardiaca come seconda opinione per gli sforzi moderati: quando il passo dice 'medio' ma la FC è sotto quella che la tua curva FC-velocità dà all'inizio della zona media, vento, GPS o salite hanno gonfiato il passo e la corsa resta facile.",
+      "Lungo: ≥ 90 min, oppure ≥ 70 min e ≥ 1,5× la tua corsa mediana delle 6 settimane precedenti (ipotesi: il lungo è relativo al tuo volume).",
+      "Tipo, vince la prima regola soddisfatta: gara / test (riconoscimento gare) → lungo con ≥ 15 min (e ≥ 15% del totale) in blocchi a ritmo medio o più veloce → un blocco dominante (≥ 50% della corsa o ≥ 20 min): tempo run se ≥ 0,93 CS per ≥ 12 min, medio se ≥ LT1 per ≥ 15 min → serie di ripetute (≥ 3 da ≥ 45 s, o 2 da ≥ 6 min, recuperi almeno 8% più lenti): salita se pendenza ≥ 4%, fartlek se le durate variano molto (CV > 0,5), VO2 se ≥ 1,03 CS (ripetute brevi se ≤ 100 s), soglia se ≥ 0,93 CS, altrimenti medio → ≥ 6 ripetute da 20–45 s sopra la CS (ripetute brevi) → progressivo (ultimo quarto ≥ 6% più veloce della prima metà e in zona media) → lungo → facile + allunghi → rigenerativo (< 0,75 CS, ≤ 55 min) → medio → facile.",
+      "Ogni etichetta ha una confidenza in base a quanto l'intensità decisiva dista dal confine che la cambierebbe (55–95%); le ipotesi sotto il 60% hanno il bordo tratteggiato e '?'. Puoi impostare il tipo a mano dalla pagina dell'attività: resta valido anche dopo gli aggiornamenti.",
+    ],
+    confidence:
+      "Più affidabile per gli allenamenti strutturati e per le corse in piano con un buon GPS. Percorsi collinari (GAP), tapis roulant con footpod non calibrato e tratti molto brevi (ritardo della FC) sono le fonti di errore tipiche. Prima della tua prima stima di velocità critica si usa come scala la più vecchia disponibile.",
+    garmin: "L'etichetta 'training effect' di Garmin (Base, Tempo, Soglia, VO2max…) deriva dall'effetto sul suo modello di carico; Pulse invece classifica la struttura della seduta.",
+  },
 };

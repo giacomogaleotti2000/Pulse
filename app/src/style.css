@@ -292,3 +292,38 @@ ul.wl li { margin-bottom: 6px; }
 .guide-body .gv { font-family: var(--mono); font-weight: 500; }
 .guide-body .formula-inline { font-family: var(--mono); color: var(--text); }
 .guide-body .table-wrap { margin: 10px 0; }
+
+/* ---------------------------------------------------------------- calendar */
+.wchip { display: inline-block; font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 6px; letter-spacing: 0.02em; white-space: nowrap;
+  color: var(--wc); border: 1px solid color-mix(in srgb, var(--wc) 45%, transparent); background: color-mix(in srgb, var(--wc) 12%, transparent); }
+.wchip.unsure { border-style: dashed; opacity: 0.85; }
+.wsel { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; font-family: var(--sans); font-size: 12px; }
+.clegend { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: -8px 0 12px; }
+.cal { display: flex; flex-direction: column; gap: 6px; min-width: 980px; }
+.cweekrow { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)) minmax(150px, 1.1fr); gap: 6px; }
+.cweekrow.head > div { font-size: 11px; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.08em; padding: 0 6px; }
+.cday { min-height: 92px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); padding: 5px; display: flex; flex-direction: column; gap: 5px; }
+.cday.today { border-color: var(--line-hi); box-shadow: inset 0 0 0 1px rgba(56, 232, 255, 0.25); }
+.cday.future { opacity: 0.45; }
+.cdate { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); padding: 0 2px; }
+.cbox { border-radius: 8px; padding: 6px 7px 5px; background: linear-gradient(180deg, color-mix(in srgb, var(--wc, #64748f) 13%, transparent), rgba(255, 255, 255, 0.02));
+  border-left: 3px solid var(--wc, #64748f); cursor: pointer; display: flex; flex-direction: column; gap: 3px; transition: transform 0.08s, background 0.15s; }
+.cbox:hover { transform: translateY(-1px); background: color-mix(in srgb, var(--wc, #64748f) 22%, transparent); }
+.cbox.other { --wc: #64748f; opacity: 0.85; }
+.cb-top { display: flex; justify-content: space-between; gap: 4px; }
+.cb-sport { font-size: 11px; color: var(--text-2); font-weight: 600; }
+.cb-main { font-family: var(--mono); font-size: 12.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cb-sub { font-family: var(--mono); font-size: 10.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cb-sum { font-size: 10.5px; color: var(--text); opacity: 0.9; line-height: 1.25; }
+.cprof { width: 100%; height: 22px; display: block; margin-top: 2px; }
+.czb { display: flex; height: 4px; border-radius: 2px; overflow: hidden; gap: 1px; margin-top: 2px; }
+.czb i { display: block; min-width: 0; }
+.cweek { border-radius: 10px; border: 1px solid var(--line); background: var(--panel-hi); padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--text-2); }
+.cweek.current { border-color: var(--line-hi); }
+.cw-km { font-family: var(--mono); font-size: 18px; color: var(--text); }
+.cw-km small { font-size: 11px; color: var(--text-3); }
+.cw-row.dim { color: var(--text-3); font-size: 10.5px; }
+.cb-load { font-family: var(--mono); font-size: 10px; color: var(--text-3); align-self: center; }
+.cb-top { align-items: center; min-width: 0; }
+.cb-top .wchip { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cb-load { flex: none; }
