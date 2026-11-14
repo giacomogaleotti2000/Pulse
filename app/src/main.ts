@@ -795,20 +795,20 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
         <div class="cw-row">${nRun} ${L(nRun === 1 ? "run" : "runs", nRun === 1 ? "corsa" : "corse")} · ${nQ} ${L("quality", "qualità")} · ${L("load", "carico")} ${num(load)}</div>
         ${zbar(zw)}
         ${ld ? `<div class="cw-row dim">${L("Fitness", "Forma")} ${num(ld.ctl)} · ${L("Fatigue", "Fatica")} ${num(ld.atl)} · ${L("Form", "Freschezza")} ${ld.tsb > 0 ? "+" : ""}${num(ld.tsb)}</div>` : ""}</div>`;
-      rowsH += `<div class="cweekrow${cur ? " cur" : ""}">${cells}</div>`;
+      // newest week first: the current week is always the top row
+      rowsH = `<div class="cweekrow${cur ? " cur" : ""}">${cells}</div>` + rowsH;
     }
     const legend = WTYPE_ORDER.filter((k) => present.has(k)).map((k) => wChip(k)).join(" ");
     const more = !!first && first < iso(from);
     el.innerHTML = `${header("Calendar", L("Every session in its week, with the type Pulse recognises from its structure and your own zones", "Ogni allenamento nella sua settimana, con il tipo che Pulse riconosce dalla struttura e dalle tue zone"))}
       <div class="clegend">${legend} ${info("workout_type")}</div>
-      ${more ? `<div style="text-align:center;margin:8px 0 12px"><button class="btn ghost" id="cal-more">${L("Show 12 earlier weeks", "Mostra 12 settimane precedenti")}</button></div>` : ""}
       <div class="cal">
         <div class="cweekrow head">${names.map((n) => `<div>${n}</div>`).join("")}<div>${L("Week", "Settimana")}</div></div>
         ${rowsH}
-      </div>`;
+      </div>
+      ${more ? `<div style="text-align:center;margin:14px 0 8px"><button class="btn ghost" id="cal-more">${L("Show 12 earlier weeks", "Mostra 12 settimane precedenti")}</button></div>` : ""}`;
     $("#cal-more")?.addEventListener("click", () => go("calendar", { weeks: weeks + 12 }));
     el.querySelectorAll<HTMLElement>("[data-act]").forEach((b) => b.addEventListener("click", () => go("activity", Number(b.dataset.act))));
-    if (!arg?.weeks) el.querySelector(".cweekrow.cur")?.scrollIntoView({ block: "end" });
   },
   async activities(el) {
     const acts = await call<Row[]>("activities");
