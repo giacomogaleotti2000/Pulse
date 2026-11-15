@@ -5,6 +5,7 @@ import { getLang, setLang, t, translateDom } from "./i18n";
 import { DOCS, type MetricDoc } from "./metrics";
 import { fundamentals } from "./guide";
 import { DOCS_IT } from "./metrics_it";
+import { efHalves, efSeries, gapSpeeds } from "./gap";
 import { WTYPES, WTYPE_ORDER, isRun, sportLabel, wChip, wColor, wLabel } from "./workouts";
 
 const doc = (id: string): MetricDoc | undefined => (DOCS[id] ? (getLang() === "it" ? ({ ...DOCS[id], ...DOCS_IT[id] } as MetricDoc) : DOCS[id]) : undefined);
@@ -864,6 +865,7 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
         <div class="card"><h3>Pace · heart rate · elevation</h3><div class="chart tall" id="c-streams"></div></div>
         <div class="card"><h3>Route</h3><div class="chart tall" id="c-route"></div></div>
       </div>
+      <div class="card" style="margin-top:16px"><h3>Efficiency (EF) · GAP / HR ${info("ef")}</h3><div class="chart" id="c-ef"></div><div id="ef-note"></div></div>
       <div class="grid g-2" style="margin-top:16px">
         <div class="card"><h3>Cadence · power</h3><div class="chart" id="c-dyn"></div></div>
         <div class="card"><h3>DFA-α1 during the run ${info("hrvt")}</h3>${d.dfa.length ? `<div class="chart" id="c-adfa"></div><div id="dfa-sum"></div>` : `<div class="empty">No beat-to-beat data in this file.</div>`}</div>
@@ -917,6 +919,40 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
         glowLine(t("Elevation"), x.map((v, i) => [v, s[i].altitude_m]), C.violet, true, { xAxisIndex: 2, yAxisIndex: 2 }),
       ],
     });
+    // EF along the run: 2-min GAP / 2-min HR, with the decoupling halves and the 28-day median as references
+    const gapS = gapSpeeds(s), efS = efSeries(s, gapS), halves = efHalves(s, gapS);
+    const ef28 = latest.ef_28d?.value ? latest.ef_28d.value * 60 : null;
+    const efVals = efS.filter((v): v is number => v != null).sort((a2, b2) => a2 - b2);
+    if (efVals.length) {
+      const eq = (f: number) => efVals[Math.floor(f * (efVals.length - 1))];
+      const refs = [halves?.a.ef, halves?.b.ef, ef28].filter((v): v is number => v != null);
+      const yMin = Math.floor(Math.min(eq(0.02), ...refs) * 20 - 1) / 20, yMax = Math.ceil(Math.max(eq(0.98), ...refs) * 20 + 1) / 20;
+      const hl = (y: number, k0: number, k1: number, name: string, color: string) =>
+        [{ coord: [k0, y], name, lineStyle: { color, type: "solid", width: 2 }, label: { color, formatter: name, position: "insideStartTop" } }, { coord: [k1, y] }];
+      const lines: any[] = [];
+      if (halves) {
+        lines.push(hl(halves.a.ef, halves.a.km0, halves.a.km1, t("1st half"), C.green));
+        lines.push(hl(halves.b.ef, halves.b.km0, halves.b.km1, t("2nd half"), C.amber));
+      }
+      chart($("#c-ef"), {
+        tooltip: { trigger: "axis", formatter: (ps: any[]) => {
+          const i = ps[0]?.dataIndex; if (i == null || efS[i] == null) return "";
+          return `${x[i].toFixed(2)} km<br>EF <b>${efS[i]!.toFixed(2)}</b><br>GAP ${minLabel(1000 / gapS[i]! / 60)} /km<br>${t("HR")} ${num(s[i].hr)} bpm`;
+        } },
+        grid: { top: 16, left: 50, right: 16, bottom: 30 },
+        xAxis: axisX,
+        yAxis: { type: "value", min: yMin, max: yMax, axisLabel: { formatter: (v: number) => v.toFixed(2) } },
+        series: [glowLine("EF", x.map((v, i) => [v, efS[i]]), C.cyan, false, { smooth: false, connectNulls: false,
+          markLine: { symbol: "none", silent: true, data: [...lines,
+            ...(ef28 ? [{ yAxis: ef28, name: t("your 28-day median"), lineStyle: { color: C.text3, type: "dashed" }, label: { formatter: t("28-day median"), color: C.text3, position: "insideEndTop" } }] : [])] } })],
+      });
+      const iv = ["threshold_intervals", "vo2_intervals", "short_intervals", "hills", "fartlek"].includes(wt?.type);
+      $("#ef-note")!.innerHTML = `<div class="chips" style="margin-top:10px">
+          ${halves ? `<span class="chip" style="color:var(--green)">${t("1st half")} <b>${halves.a.ef.toFixed(2)}</b></span>
+          <span class="chip" style="color:var(--amber)">${t("2nd half")} <b>${halves.b.ef.toFixed(2)}</b></span>
+          <span class="chip">${t("decoupling")} <b>${halves.decoupling.toFixed(1)}%</b></span>` : ""}
+          ${ef28 ? `<span class="chip">${t("your 28-day median")} <b>${ef28.toFixed(2)}</b></span>` : ""}</div><p class="note">${t("EF in m/min per bpm, from 2-minute averages of GAP and heart rate. Higher means more speed per heartbeat. The gap between the two halves is the decoupling.")}${iv ? " " + t("In intervals EF swings with heart-rate lag: HR stays high while you jog the recoveries and lags behind at the start of each rep. Compare reps with reps, not the two halves.") : ""}</p>`;
+    } else $("#c-ef")!.outerHTML = `<div class="empty">${t("Not enough moving data with heart rate.")}</div>`;
     const gps = s.filter((p) => p.lat != null);
     if (gps.length) {
       const lat0 = gps.reduce((a, p) => a + p.lat, 0) / gps.length;

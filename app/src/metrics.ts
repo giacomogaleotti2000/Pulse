@@ -133,7 +133,11 @@ export const DOCS: Record<string, MetricDoc> = {
     name: "Efficiency factor (EF)",
     short: "Grade-adjusted speed per heartbeat.",
     represents: "Metres per minute you get per bpm in a steady run. Rising EF at the same effort means better aerobic economy.",
-    computed: ["Per run: mean GAP of moving time ÷ mean HR. The 28-day trend uses the median of steady runs > 30 min."],
+    computed: [
+      "Per run: mean GAP of moving time ÷ mean HR. The 28-day trend uses the median of steady runs > 30 min.",
+      "Along a run (activity page): 2-minute rolling GAP ÷ 2-minute rolling HR on moving samples, plotted by km. Two solid lines mark the EF of the first and second half after the 10-min warm-up (their gap is the decoupling); the dashed line is your 28-day median.",
+      "Reading it: a slow downward slope at steady pace is cardiac drift (heat, fatigue, fuel); a step down after a climb or a pause is HR lag, not fatigue. In intervals EF swings with HR lag in every recovery, so compare reps with reps.",
+    ],
     formula: "EF = GAP (m/min) / HR",
     confidence: "Only meaningful for steady runs. Intervals are excluded by a GAP-variation filter.",
   },

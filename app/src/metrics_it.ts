@@ -107,7 +107,11 @@ export const DOCS_IT: Record<string, Partial<MetricDoc>> = {
     name: "Fattore di efficienza (EF)",
     short: "Velocità corretta per la pendenza per battito cardiaco.",
     represents: "Metri al minuto che ottieni per ogni bpm in una corsa costante. Un EF in crescita allo stesso sforzo indica una migliore economia aerobica.",
-    computed: ["Per corsa: GAP media del tempo in movimento ÷ FC media. La tendenza a 28 giorni usa la mediana delle corse costanti > 30 min."],
+    computed: [
+      "Per corsa: GAP media del tempo in movimento ÷ FC media. La tendenza a 28 giorni usa la mediana delle corse costanti > 30 min.",
+      "Lungo la corsa (pagina attività): GAP media mobile di 2 minuti ÷ FC media mobile di 2 minuti sui tratti in movimento, per km. Due linee piene segnano l'EF della prima e della seconda metà dopo i 10 minuti di riscaldamento (la loro distanza è il decoupling); la linea tratteggiata è la tua mediana a 28 giorni.",
+      "Come leggerlo: una discesa lenta a passo costante è deriva cardiaca (caldo, fatica, rifornimento); un gradino in giù dopo una salita o una pausa è ritardo della FC, non fatica. Nelle ripetute l'EF oscilla a ogni recupero per il ritardo della FC: confronta ripetuta con ripetuta.",
+    ],
     formula: "EF = GAP (m/min) / FC",
     confidence: "Significativo solo per corse costanti. Le ripetute sono escluse da un filtro sulla variazione della GAP.",
   },
