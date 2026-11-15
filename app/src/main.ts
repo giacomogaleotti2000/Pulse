@@ -4,6 +4,7 @@ import { band, C, chart, disposeAll, glowLine, ZONE_COLORS } from "./charts";
 import { getLang, setLang, t, translateDom } from "./i18n";
 import { DOCS, type MetricDoc } from "./metrics";
 import { fundamentals } from "./guide";
+import { customChartsView } from "./custom";
 import { DOCS_IT } from "./metrics_it";
 import { efHalves, efSeries, gapSpeeds } from "./gap";
 import { WTYPES, WTYPE_ORDER, isRun, sportLabel, wChip, wColor, wLabel } from "./workouts";
@@ -42,12 +43,13 @@ const ICONS: Record<string, string> = {
   trainings: '<path d="M6 4v16M18 4v16M3 8h3M3 16h3M18 8h3M18 16h3M6 12h12"/>',
   predictions: '<circle cx="12" cy="12" r="9"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="3"/>',
   body: '<path d="M12 21s-7-4.5-9-9.5C1.5 7 5 3 8.5 4.5 10.5 5.3 12 7 12 7s1.5-1.7 3.5-2.5C19 3 22.5 7 21 11.5 19 16.5 12 21 12 21z"/>',
+  custom: '<path d="M4 20V4M4 20h16"/><path d="M7 15l4-5 3 3 5-6"/><circle cx="19" cy="7" r="1.2"/>',
   lab: '<path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/>',
   methods: '<path d="M4 4h12a4 4 0 0 1 4 4v12H8a4 4 0 0 1-4-4z"/><path d="M8 9h8M8 13h6"/>',
 };
 const PAGES: [string, string][] = [
   ["overview", "Overview"], ["predictions", "Predictions"], ["thresholds", "Thresholds"], ["zones", "Zones"], ["load", "Load"], ["trainings", "Trainings"], ["calendar", "Calendar"], ["activities", "Activities"],
-  ["body", "Body"], ["lab", "Lab"], ["methods", "Methods"],
+  ["body", "Body"], ["custom", "Custom charts"], ["lab", "Lab"], ["methods", "Methods"],
 ];
 
 document.querySelector("#app")!.innerHTML = `
@@ -1204,6 +1206,13 @@ const VIEWS: Record<string, (el: HTMLElement, est: Row[], arg?: any) => Promise<
       series: smoothSeries(t("Resting HR"), P("resting_hr"), C.amber, { markLine: mark }) });
   },
 
+  async custom(el) {
+    await customChartsView(el, {
+      header: header("Custom charts", t("Build your own charts from any metric, filter and period")),
+      openActivity: (id) => go("activity", id),
+      afterRender: (root) => root.querySelector("#sync-btn")?.addEventListener("click", runSync),
+    });
+  },
   async lab(el, est) {
     const mm = await call<Row[]>("mean_max");
     const rf = await call<Row[]>("run_features");

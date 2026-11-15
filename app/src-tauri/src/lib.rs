@@ -446,6 +446,44 @@ fn history(table: String, col: String) -> Result<Value, String> {
     rows(&format!("SELECT date, {col} AS value FROM {t} WHERE {col} IS NOT NULL ORDER BY date"), &[])
 }
 
+/// Custom charts: every activity (with Pulse features, load and workout type) and every day of
+/// wellness / load / body data, so the UI can filter, group and plot any metric client-side.
+#[tauri::command]
+fn chart_data() -> Result<Value, String> {
+    let (wc, wj) = wt_join("w.type AS wtype");
+    let (lc, lj) = if has_table("activity_load") { ("l.load AS pulse_load, l.intensity AS pulse_intensity", "LEFT JOIN activity_load l USING(activity_id)") }
+                   else { ("NULL AS pulse_load, NULL AS pulse_intensity", "") };
+    Ok(json!({
+        "activities": rows(&format!(
+            "SELECT a.activity_id, a.date, a.name, a.type, a.distance_m, a.duration_s, a.moving_s, a.elev_gain_m, a.avg_speed_mps,
+                    a.avg_gap_speed_mps, a.avg_hr, a.max_hr, a.avg_cadence_spm, a.avg_power_w, a.norm_power_w, a.avg_stride_m,
+                    a.avg_gct_ms, a.avg_vert_osc_cm, a.avg_vert_ratio, a.calories, a.training_load, a.aerobic_te, a.anaerobic_te,
+                    a.vo2max, a.hr_z1_s, a.hr_z2_s, a.hr_z3_s, a.hr_z4_s, a.hr_z5_s, a.temp_c, a.humidity, a.avg_resp_rate,
+                    a.fastest_1k_s, a.fastest_5k_s, a.fastest_10k_s,
+                    f.ef, f.decoupling_pct, f.gap_mps, f.drift_onset_km, f.hr_drift_pct, m.rpe, m.feel, {lc}, {wc}
+             FROM activities a LEFT JOIN run_features f USING(activity_id) LEFT JOIN fit_meta m USING(activity_id) {lj} {wj}
+             ORDER BY a.start_local"), &[])?,
+        "daily": rows("SELECT * FROM daily ORDER BY date", &[])?,
+        "load": rows("SELECT * FROM load_daily ORDER BY date", &[])?,
+        "body": rows("SELECT date, hrv_z, rhr_z, sleep_debt_h, readiness FROM body_daily ORDER BY date", &[])?,
+    }))
+}
+
+/// Saved custom-chart dashboards of the active profile (data/profiles/<slug>/charts.json).
+#[tauri::command]
+fn charts_get() -> Result<Value, String> {
+    Ok(std::fs::read_to_string(profile_dir().join("charts.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null))
+}
+
+#[tauri::command]
+fn charts_save(data: String) -> Result<(), String> {
+    let v: Value = serde_json::from_str(&data).map_err(|e| format!("bad charts json: {e}"))?;
+    let path = profile_dir().join("charts.json");
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap()).map_err(|e| e.to_string())?;
+    std::fs::rename(tmp, path).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn trainings() -> Result<Value, String> {
     Ok(json!({
@@ -562,7 +600,7 @@ async fn run_sync(app: AppHandle) -> Result<i32, String> {
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            overview, estimates, zones, mean_max, segments, run_features, dfa, activities, activity, daily, day, days_with_detail, run_sync, profiles, set_profile, add_profile, load, body, predictions, zones_detail, history, trainings, accuracy, set_event, run_models, calendar, set_workout_type
+            overview, estimates, zones, mean_max, segments, run_features, dfa, activities, activity, daily, day, days_with_detail, run_sync, profiles, set_profile, add_profile, load, body, predictions, zones_detail, history, trainings, accuracy, set_event, run_models, calendar, set_workout_type, chart_data, charts_get, charts_save
         ])
         .run(tauri::generate_context!())
         .expect("error while running Pulse");
@@ -599,6 +637,8 @@ pub fn serve(port: u16) {
             "zones_detail" => zones_detail(),
             "trainings" => trainings(),
             "accuracy" => accuracy(),
+            "chart_data" => chart_data(),
+            "charts_get" => charts_get(),
             "calendar" => {
                 let get = |k: &str| query.split('&').filter_map(|kv| kv.split_once('=')).find(|(a, _)| *a == k).map(|(_, v)| v.to_string()).unwrap_or_default();
                 calendar(get("from"), get("to"))
