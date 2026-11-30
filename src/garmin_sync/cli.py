@@ -136,9 +136,11 @@ def main() -> None:
     ap.set_defaults(func=cmd_add_profile)
     sub.add_parser("check", help="verify the profile's credentials work").set_defaults(func=cmd_check)
 
-    sub.add_parser("set-key", help="store your Garmin Personal API key in Keychain (official API)").set_defaults(func=lambda a: _auth().set_api_key())
+    sk = sub.add_parser("set-key", help="store your Garmin Personal API key in the OS credential store (official API)")
+    sk.add_argument("--stdin", action="store_true", help="read the key from standard input instead of a hidden prompt")
+    sk.set_defaults(func=lambda a: _auth().set_api_key(from_stdin=a.stdin))
     sub.add_parser("login", help="optional: unofficial login for metrics the Personal API lacks").set_defaults(func=lambda a: _auth().interactive_login())
-    sub.add_parser("logout", help="remove this profile's API key and tokens from Keychain").set_defaults(func=lambda a: _auth().logout())
+    sub.add_parser("logout", help="remove this profile's API key and tokens from the credential store").set_defaults(func=lambda a: _auth().logout())
     sub.add_parser("status", help="show which credentials are stored (never prints them)").set_defaults(func=lambda a: print(_auth().token_status()))
 
     s = sub.add_parser("sync", help="fetch new data from Garmin, rebuild DB and exports")

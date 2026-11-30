@@ -101,7 +101,7 @@ $("#who")!.addEventListener("click", () => $("#who-menu")!.classList.toggle("ope
 function openAddAthlete() {
   $("#modal")!.innerHTML = `
     <h2>${t("Add athlete")}</h2>
-    <p class="muted">${t("Each athlete needs their own Garmin Personal API key, created from their Garmin Connect account. The key is stored only in the macOS Keychain, never on disk.")}</p>
+    <p class="muted">${t("Each athlete needs their own Garmin Personal API key, created from their Garmin Connect account. The key is stored only in your system credential store (macOS Keychain or Windows Credential Manager), never on disk.")}</p>
     <ol class="muted small">
       <li>${t("Sign in to Garmin Connect (web) with the athlete's account")}</li>
       <li>${t("Open the Personal API Key page, choose Create Key, accept the terms and an expiry (1 year is easiest)")}</li>

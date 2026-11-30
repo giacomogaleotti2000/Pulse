@@ -2,29 +2,113 @@
 //!
 //! Serves data from the local SQLite database (built by the Python `garmin-sync`
 //! pipeline) to the UI, and runs the sync as a child process with live progress.
-//! Read-only on the database; secrets are never touched here (they stay in the
-//! macOS Keychain and are read only by the Python sync).
+//! Read-only on the database; secrets are never read here: they live in the OS
+//! credential store (macOS Keychain, Windows Credential Manager, Linux Secret
+//! Service) and are handled only by the Python side (`garmin_sync.credstore`).
 
 use rusqlite::{types::ValueRef, Connection, OpenFlags, ToSql};
 use serde_json::{json, Map, Value};
-use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use tauri::{AppHandle, Emitter};
+use std::sync::OnceLock;
+use tauri::{AppHandle, Emitter, Manager};
 
-fn project_root() -> PathBuf {
+// ---------------------------------------------------------------- locations
+// Two layouts:
+// - dev: the app runs next to its source checkout (local builds). Python code, venv and
+//   data/ all live in the repo, exactly as before.
+// - installed: the Python code ships as a bundle resource and is copied to the app data
+//   folder on launch; the venv and data/ live there too, and a bundled `uv` is preferred.
+
+struct Locations {
+    code: PathBuf,
+    data: PathBuf,
+    venv: Option<PathBuf>,
+    uv: Option<PathBuf>,
+}
+
+static LOC: OnceLock<Locations> = OnceLock::new();
+
+fn dev_root() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("PULSE_ROOT") {
-        return PathBuf::from(p);
+        return Some(PathBuf::from(p));
     }
-    // app/src-tauri -> repo root
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap_or_default()
+    // app/src-tauri -> repo root, only if that checkout exists on this machine
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().ok()?;
+    p.join("pyproject.toml").exists().then_some(p)
+}
+
+fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for e in std::fs::read_dir(src)? {
+        let e = e?;
+        let to = dst.join(e.file_name());
+        if e.file_type()?.is_dir() { copy_dir(&e.path(), &to)? } else { std::fs::copy(e.path(), to)?; }
+    }
+    Ok(())
+}
+
+fn init_locations(app: Option<&AppHandle>) {
+    let loc = match dev_root() {
+        Some(root) => Locations { data: root.join("data"), code: root, venv: None, uv: None },
+        None => {
+            let app = app.expect("Pulse needs its source folder (set PULSE_ROOT) in browser mode");
+            let res = app.path().resource_dir().unwrap_or_default();
+            let home = app.path().app_data_dir().expect("no app data folder");
+            let code = home.join("python");
+            // Refresh the Python code from the bundle on every launch (it is small).
+            let _ = std::fs::remove_dir_all(&code);
+            let _ = copy_dir(&res.join("python"), &code);
+            let uv = [res.join("uv"), res.join("uv.exe")].into_iter().find(|p| p.exists());
+            let data = home.join("data");
+            let _ = std::fs::create_dir_all(&data);
+            Locations { code, data, venv: Some(home.join("venv")), uv }
+        }
+    };
+    let _ = LOC.set(loc);
+}
+
+fn loc() -> &'static Locations {
+    LOC.get_or_init(|| {
+        let root = dev_root().unwrap_or_default();
+        Locations { data: root.join("data"), code: root, venv: None, uv: None }
+    })
+}
+
+fn data_root() -> PathBuf {
+    loc().data.clone()
+}
+
+/// `uv run garmin-sync --profile <slug> <args...>` with the right project, venv and data folder.
+fn garmin_sync(slug: &str, args: &[&str]) -> Command {
+    let l = loc();
+    let mut c = Command::new(l.uv.clone().unwrap_or_else(uv_binary));
+    c.args(["run", "--project"]).arg(&l.code);
+    if l.venv.is_some() {
+        c.arg("--frozen");
+    }
+    c.args(["garmin-sync", "--profile", slug]).args(args)
+        .current_dir(&l.code)
+        .env("PULSE_DATA_DIR", &l.data)
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONUNBUFFERED", "1");
+    if let Some(v) = &l.venv {
+        c.env("UV_PROJECT_ENVIRONMENT", v);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no console flashing up
+    }
+    c
 }
 
 // ---------------------------------------------------------------- profiles
 // Registry shared with the Python sync: data/profiles.json {active, profiles:[{slug,name,created}]}.
 
 fn registry_path() -> PathBuf {
-    project_root().join("data/profiles.json")
+    data_root().join("profiles.json")
 }
 
 fn registry() -> Value {
@@ -43,7 +127,7 @@ fn active_slug() -> String {
 }
 
 fn profile_dir() -> PathBuf {
-    project_root().join("data/profiles").join(active_slug())
+    data_root().join("profiles").join(active_slug())
 }
 
 fn slugify(name: &str) -> String {
@@ -61,7 +145,7 @@ fn profiles() -> Result<Value, String> {
     if let Some(list) = reg.get_mut("profiles").and_then(|v| v.as_array_mut()) {
         for p in list.iter_mut() {
             let slug = p.get("slug").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let has_data = project_root().join("data/profiles").join(&slug).join("garmin.db").exists();
+            let has_data = data_root().join("profiles").join(&slug).join("garmin.db").exists();
             p["has_data"] = json!(has_data);
         }
     }
@@ -79,10 +163,15 @@ fn set_profile(slug: String) -> Result<(), String> {
     save_registry(&reg)
 }
 
-/// Create a profile and store its Garmin Personal API key in the macOS Keychain
-/// (service garmin-sync, account <slug>:personal-api-key). The key never touches disk.
+/// Create a profile and store its Garmin Personal API key in the OS credential store
+/// (service garmin-sync, account <slug>:personal-api-key). The key is handed to the Python
+/// side over stdin, so there is one credential implementation; it never touches disk.
 #[tauri::command]
-fn add_profile(name: String, api_key: String) -> Result<String, String> {
+async fn add_profile(name: String, api_key: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || add_profile_blocking(name, api_key)).await.map_err(|e| e.to_string())?
+}
+
+fn add_profile_blocking(name: String, api_key: String) -> Result<String, String> {
     let name = name.trim().to_string();
     let key = api_key.trim().to_string();
     if name.is_empty() || key.len() < 10 {
@@ -93,11 +182,22 @@ fn add_profile(name: String, api_key: String) -> Result<String, String> {
     if reg["profiles"].as_array().map(|a| a.iter().any(|p| p["slug"] == slug.as_str())).unwrap_or(false) {
         return Err(format!("a profile called '{slug}' already exists"));
     }
-    keyring::Entry::new("garmin-sync", &format!("{slug}:personal-api-key"))
-        .and_then(|e| e.set_password(&key))
-        .map_err(|e| format!("could not save the key in Keychain: {e}"))?;
-    std::fs::create_dir_all(project_root().join("data/profiles").join(&slug)).map_err(|e| e.to_string())?;
+    let mut child = garmin_sync(&slug, &["set-key", "--stdin"])
+        .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped())
+        .spawn().map_err(|e| format!("could not start garmin-sync (is uv installed?): {e}"))?;
+    child.stdin.take().ok_or("no stdin")?.write_all(format!("{key}\n").as_bytes()).map_err(|e| e.to_string())?;
+    drop(key);
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let last = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("unknown error");
+        return Err(format!("could not save the key in the credential store: {last}"));
+    }
+    std::fs::create_dir_all(data_root().join("profiles").join(&slug)).map_err(|e| e.to_string())?;
     let created = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if !reg["profiles"].is_array() {
+        reg["profiles"] = json!([]);
+    }
     reg["profiles"].as_array_mut().ok_or("bad registry")?.push(json!({"slug": slug, "name": name, "created": created}));
     reg["active"] = json!(slug);
     save_registry(&reg)?;
@@ -522,11 +622,8 @@ fn set_event(activity_id: i64, kind: String) -> Result<(), String> {
 /// Recompute models offline (after an override), streaming output like run_sync.
 #[tauri::command]
 async fn run_models(app: AppHandle) -> Result<i32, String> {
-    let root = project_root();
     tauri::async_runtime::spawn_blocking(move || {
-        let out = Command::new(uv_binary())
-            .args(["run", "garmin-sync", "--profile", &active_slug(), "models"])
-            .current_dir(&root)
+        let out = garmin_sync(&active_slug(), &["models"])
             .output()
             .map_err(|e| format!("could not start: {e}"))?;
         let _ = app.emit("sync-log", String::from_utf8_lossy(&out.stdout).to_string());
@@ -551,9 +648,14 @@ fn days_with_detail() -> Result<Value, String> {
 
 fn uv_binary() -> PathBuf {
     // GUI apps do not inherit the shell PATH, so look in the usual install places.
-    let home = std::env::var("HOME").unwrap_or_default();
-    for p in [format!("{home}/.local/bin/uv"), "/opt/homebrew/bin/uv".into(), "/usr/local/bin/uv".into()] {
-        if std::path::Path::new(&p).exists() {
+    let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default();
+    let cands = if cfg!(windows) {
+        vec![format!("{home}\\.local\\bin\\uv.exe"), format!("{home}\\.cargo\\bin\\uv.exe")]
+    } else {
+        vec![format!("{home}/.local/bin/uv"), format!("{home}/.cargo/bin/uv"), "/opt/homebrew/bin/uv".into(), "/usr/local/bin/uv".into()]
+    };
+    for p in cands {
+        if Path::new(&p).exists() {
             return PathBuf::from(p);
         }
     }
@@ -563,12 +665,8 @@ fn uv_binary() -> PathBuf {
 /// Run `garmin-sync sync`, streaming each output line to the UI as a `sync-log` event.
 #[tauri::command]
 async fn run_sync(app: AppHandle) -> Result<i32, String> {
-    let root = project_root();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut child = Command::new(uv_binary())
-            .args(["run", "garmin-sync", "--profile", &active_slug(), "sync"])
-            .current_dir(&root)
-            .env("PYTHONUNBUFFERED", "1")
+        let mut child = garmin_sync(&active_slug(), &["sync"])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -599,6 +697,10 @@ async fn run_sync(app: AppHandle) -> Result<i32, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            init_locations(Some(app.handle()));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             overview, estimates, zones, mean_max, segments, run_features, dfa, activities, activity, daily, day, days_with_detail, run_sync, profiles, set_profile, add_profile, load, body, predictions, zones_detail, history, trainings, accuracy, set_event, run_models, calendar, set_workout_type, chart_data, charts_get, charts_save
         ])
@@ -609,6 +711,7 @@ pub fn run() {
 /// Browser mode: `pulse --serve 1421` exposes the read-only commands over HTTP
 /// so the UI can be opened in any browser (no sync button there).
 pub fn serve(port: u16) {
+    init_locations(None);
     let server = tiny_http::Server::http(("127.0.0.1", port)).expect("cannot bind");
     println!("Pulse data server on http://127.0.0.1:{port}");
     for req in server.incoming_requests() {

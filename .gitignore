@@ -33,3 +33,6 @@ app/src-tauri/target/
 app/src-tauri/gen/
 # Local scratch
 pw/
+
+# CI-only bundle staging (python code + uv)
+app/src-tauri/bundle-res/

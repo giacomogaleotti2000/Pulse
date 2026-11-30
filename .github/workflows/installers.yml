@@ -1,0 +1,79 @@
+# Builds Pulse installers: macOS (Apple Silicon .dmg) and Windows (x64 NSIS .exe).
+# The Python sync code and a pinned `uv` are bundled; uv fetches Python and the
+# dependencies on first launch. Run it by hand (Actions → Installers → Run workflow)
+# or push a tag like v0.2.0 to also attach the installers to a draft GitHub release.
+name: Installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  UV_VERSION: "0.9.26"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            uv_asset: uv-aarch64-apple-darwin.tar.gz
+            bundles: dmg
+            out: app/src-tauri/target/release/bundle/dmg/*.dmg
+          - os: windows-latest
+            uv_asset: uv-x86_64-pc-windows-msvc.zip
+            bundles: nsis
+            out: app/src-tauri/target/release/bundle/nsis/*.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      - name: Stage Python code and uv for the bundle
+        shell: bash
+        run: |
+          res=app/src-tauri/bundle-res
+          mkdir -p "$res/python" "$res/bin" uvdl
+          cp -R src pyproject.toml uv.lock README.md .python-version "$res/python/"
+          find "$res/python" \( -name __pycache__ -o -name .DS_Store \) -prune -exec rm -rf {} +
+          curl -fsSL -o "uvdl/${{ matrix.uv_asset }}" \
+            "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${{ matrix.uv_asset }}"
+          cd uvdl
+          case "${{ matrix.uv_asset }}" in
+            *.zip) unzip -q *.zip && cp uv.exe "../$res/bin/" ;;
+            *) tar xzf *.tar.gz && cp */uv "../$res/bin/" && chmod +x "../$res/bin/uv" ;;
+          esac
+
+      - name: Build installer
+        working-directory: app
+        run: |
+          npm ci
+          npx tauri build --config src-tauri/tauri.release.conf.json --bundles ${{ matrix.bundles }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pulse-${{ matrix.os }}
+          path: ${{ matrix.out }}
+
+      - name: Attach to draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: ${{ matrix.out }}

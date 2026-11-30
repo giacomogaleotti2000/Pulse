@@ -13,7 +13,8 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-DATA_ROOT = ROOT / "data"
+# The installed Pulse app keeps data in its own app-data folder and passes it here.
+DATA_ROOT = Path(os.environ["PULSE_DATA_DIR"]) if os.environ.get("PULSE_DATA_DIR") else ROOT / "data"
 PROFILES = DATA_ROOT / "profiles"
 REGISTRY = DATA_ROOT / "profiles.json"
 LEGACY_SLUG = "giacomo"  # first profile; its Keychain entries predate profiles

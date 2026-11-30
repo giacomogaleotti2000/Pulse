@@ -108,8 +108,8 @@ const IT: Record<string, string> = {
   // profiles
   "Add athlete": "Aggiungi atleta", "e.g. Marta": "es. Marta", Cancel: "Annulla", "Save and download data": "Salva e scarica i dati",
   "Garmin Personal API key": "Chiave Garmin Personal API",
-  "Each athlete needs their own Garmin Personal API key, created from their Garmin Connect account. The key is stored only in the macOS Keychain, never on disk.":
-    "Ogni atleta ha bisogno della propria chiave Garmin Personal API, creata dal proprio account Garmin Connect. La chiave viene salvata solo nel Portachiavi di macOS, mai su disco.",
+  "Each athlete needs their own Garmin Personal API key, created from their Garmin Connect account. The key is stored only in your system credential store (macOS Keychain or Windows Credential Manager), never on disk.":
+    "Ogni atleta ha bisogno della propria chiave Garmin Personal API, creata dal proprio account Garmin Connect. La chiave viene salvata solo nell'archivio credenziali di sistema (Portachiavi di macOS o Gestione credenziali di Windows), mai su disco.",
   "Sign in to Garmin Connect (web) with the athlete's account": "Accedi a Garmin Connect (web) con l'account dell'atleta",
   "Open the Personal API Key page, choose Create Key, accept the terms and an expiry (1 year is easiest)": "Apri la pagina Personal API Key, scegli Create Key, accetta i termini e una scadenza (1 anno è la più comoda)",
   "Copy the key (it is shown once) and paste it below": "Copia la chiave (viene mostrata una sola volta) e incollala qui sotto",

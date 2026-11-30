@@ -16,17 +16,34 @@ Two backends, used together:
 
 ```bash
 uv sync
-uv run garmin-sync set-key    # paste your Personal API key (hidden prompt) -> macOS Keychain
-uv run garmin-sync login      # optional: email/password/MFA; only OAuth tokens are kept, in Keychain
+uv run garmin-sync set-key    # paste your Personal API key (hidden prompt) -> OS credential store
+uv run garmin-sync login      # optional: email/password/MFA; only OAuth tokens are kept, in the credential store
 uv run garmin-sync sync       # first run downloads full history (resumable; rerun if rate-limited)
 uv run garmin-sync dashboard  # http://localhost:8501
 ```
+
+## Credentials
+
+Secrets live only in the operating system's credential store, through `keyring`
+(`src/garmin_sync/credstore.py`): macOS Keychain, Windows Credential Manager (long OAuth tokens
+are split into chunks to fit its size limit) or Linux Secret Service. Never on disk.
+
+## Installers (macOS and Windows)
+
+The GitHub Action `.github/workflows/installers.yml` builds an Apple Silicon `.dmg` and a Windows
+x64 `.exe` (NSIS). Run it from Actions → Installers → Run workflow, or push a tag such as `v0.2.0`
+to also attach them to a draft release. The installer bundles the Python sync code and `uv`; on
+first sync, uv downloads Python and the dependencies. The installed app keeps its venv and data in
+its own app-data folder (`~/Library/Application Support/dev.giacomo.pulse` or
+`%APPDATA%\dev.giacomo.pulse`). Builds are unsigned: on macOS right-click → Open the first time; on
+Windows SmartScreen → More info → Run anyway. A local `npm run tauri build` still runs against
+this checkout and its `data/`, as before.
 
 ## Commands
 
 | command | what it does |
 |---|---|
-| `set-key` | store Personal API key in Keychain (`garmin-sync` / `personal-api-key`) |
+| `set-key` | store Personal API key in the OS credential store (`garmin-sync` / `<slug>:personal-api-key`); `--stdin` reads it from standard input |
 | `login` / `logout` | store unofficial OAuth tokens / remove all credentials |
 | `status` | token presence + expiry (never prints the token) |
 | `sync [--since YYYY-MM-DD] [--days N] [--limit-activities N]` | fetch new data → raw → SQLite → `analysis/` |
@@ -38,7 +55,7 @@ uv run garmin-sync dashboard  # http://localhost:8501
 
 `garmin-sync profiles` lists them, `garmin-sync use <slug>` switches, `garmin-sync add-profile "Name"` creates one,
 `--profile <slug>` targets one for any command. In the Pulse app: the athlete menu at the top of the sidebar →
-**Add athlete** (name + their own Garmin Personal API key, stored in the Keychain) → first sync runs automatically.
+**Add athlete** (name + their own Garmin Personal API key, stored in the OS credential store) → first sync runs automatically.
 
 ## Layout (per profile, under data/profiles/<slug>/)
 

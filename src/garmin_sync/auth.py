@@ -1,6 +1,6 @@
-"""Garmin authentication backed by the macOS Keychain.
+"""Garmin authentication backed by the OS credential store (see credstore.py).
 
-Per profile, Keychain service ``garmin-sync`` holds ``<slug>:personal-api-key`` (official
+macOS Keychain, Windows Credential Manager or Linux Secret Service. Per profile, service ``garmin-sync`` holds ``<slug>:personal-api-key`` (official
 Personal API key) and ``<slug>:oauth-tokens`` (optional unofficial login tokens). The first
 profile also falls back to the pre-profile accounts ``personal-api-key`` / ``oauth-tokens``.
 Passwords are used once during ``login`` and never persisted. Nothing here prints secrets.
@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import getpass
 import json
+import sys
 import time
 
-import keyring
 from garminconnect import Garmin
+
+from . import credstore
 
 SERVICE = "garmin-sync"
 ACCOUNT = "oauth-tokens"
@@ -29,14 +31,14 @@ def _slug() -> str:
 def _get(kind: str) -> str | None:
     from .paths import LEGACY_SLUG
 
-    v = keyring.get_password(SERVICE, f"{_slug()}:{kind}")
+    v = credstore.get(SERVICE, f"{_slug()}:{kind}")
     if v is None and _slug() == LEGACY_SLUG:
-        v = keyring.get_password(SERVICE, kind)
+        v = credstore.get(SERVICE, kind)
     return v
 
 
 def _set(kind: str, value: str) -> None:
-    keyring.set_password(SERVICE, f"{_slug()}:{kind}", value)
+    credstore.set(SERVICE, f"{_slug()}:{kind}", value)
 
 
 def _save_tokens(client: Garmin) -> None:
@@ -55,17 +57,19 @@ def interactive_login() -> None:
     client.login()
     _save_tokens(client)
     del password
-    print(f"Logged in as {client.get_full_name()}. Tokens saved to Keychain ({SERVICE}/{_slug()}:{ACCOUNT}).")
+    print(f"Logged in as {client.get_full_name()}. Tokens saved to {credstore.store_name()} ({SERVICE}/{_slug()}:{ACCOUNT}).")
 
 
-def set_api_key() -> None:
-    """Prompt (hidden) for the Garmin Connect Personal API key and store it."""
-    key = getpass.getpass("Garmin Personal API key (hidden): ").strip()
+def set_api_key(from_stdin: bool = False) -> None:
+    """Prompt (hidden) for the Garmin Connect Personal API key and store it.
+
+    With ``from_stdin`` the key is read from standard input (used by the Pulse app)."""
+    key = (sys.stdin.readline() if from_stdin else getpass.getpass("Garmin Personal API key (hidden): ")).strip()
     if not key:
         raise SystemExit("No key entered.")
     _set(KEY_ACCOUNT, key)
     del key
-    print(f"Personal API key saved to Keychain ({SERVICE}/{_slug()}:{KEY_ACCOUNT}).")
+    print(f"Personal API key saved to {credstore.store_name()} ({SERVICE}/{_slug()}:{KEY_ACCOUNT}).")
 
 
 def get_unofficial() -> Garmin | None:
@@ -138,8 +142,5 @@ def _oauth_status() -> str:
 
 def logout() -> None:
     for account in (f"{_slug()}:{ACCOUNT}", f"{_slug()}:{KEY_ACCOUNT}"):
-        try:
-            keyring.delete_password(SERVICE, account)
-        except keyring.errors.PasswordDeleteError:
-            pass
-    print(f"Removed Garmin API key and tokens of profile '{_slug()}' from Keychain.")
+        credstore.delete(SERVICE, account)
+    print(f"Removed Garmin API key and tokens of profile '{_slug()}' from {credstore.store_name()}.")
