@@ -9,3 +9,27 @@ analysis/
 *.token
 .garminconnect/
 .DS_Store
+**/.DS_Store
+# Personal exports / Garmin files / databases, wherever they end up
+*.db
+*.sqlite
+*.sqlite3
+*.fit
+*.gpx
+*.tcx
+*.csv
+profiles.json
+overrides.json
+# Credentials and keys
+.env.*
+*.pem
+*.key
+*.p12
+*.p8
+# Build outputs
+app/node_modules/
+app/dist/
+app/src-tauri/target/
+app/src-tauri/gen/
+# Local scratch
+pw/
